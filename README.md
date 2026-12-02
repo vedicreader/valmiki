@@ -10,24 +10,39 @@ Run the server at home or on a VM. Reach it from your phone over a VPN.
 
 ## What you get
 
-- A roster of bots. Each bot has its own persona, model, folder and approval mode.
+- A starter team on first run, and a **Team** room they share:
+
+  | bot | job | approvals |
+  |---|---|---|
+  | 🪶 Valmiki | lead; answers or hands work on | ask |
+  | 🧑‍💻 Coder | writes and runs code in its folder | edits |
+  | 🔎 Scout | researches the web, cites links | ask |
+  | ✍️ Scribe | writes and edits, saves markdown | edits |
+  | 🗓️ Planner | reminders and routines with `schedule_task` | ask |
+
+- Rooms: several bots in one chat. `@Name` picks who answers, and `@all` asks everyone. With no mention, the lead's cheap classifier picks a bot. When a bot writes `@Name`, it hands work to that bot, at most 3 times per message. Each bot reads what the others said since it last spoke.
+- A roster of bots. Each bot has its own persona, model, folder, voice and approval mode.
 - Many chats per bot. Each chat is one ramabana session, resumed after a restart.
 - Live replies. Text, tool calls and sub-agent calls stream over one SSE connection.
 - Approval cards in the chat: **Allow**, **Allow all this chat**, **Deny**.
 - Messages sent during a turn steer the running turn.
 - Stop a turn from the phone.
 - Pictures from the camera or gallery go to the model.
-- Dictation with the browser's speech recognition, where the browser has it.
+- Voice:
+  - 🔊 reads any reply aloud. *Read replies aloud* in Settings does it for every reply.
+  - Each bot gets its own browser voice, or its own OpenAI voice when the server has a key.
+  - 📞 call mode is hands-free: it listens, sends, speaks the reply, and listens again.
+  - 🎙 dictates into the composer. It uses the browser's speech recognition, or server transcription where the browser has none (iOS home-screen apps).
 - Model switch per chat, from the models ramabana can reach on the server.
 - Schedules: `15m`, `2h`, `1d` or `daily@07:30`. You add them, or a bot adds them with its `schedule_task` tool.
-- Phone notifications through [ntfy](https://ntfy.sh) when no page is open.
+- Notifications when a bot asks for approval or finishes while no page is open: Web Push (`valmiki[push]`, needs HTTPS), or [ntfy](https://ntfy.sh).
 - An installable PWA, plus an Android and iOS shell in `mobile/`.
 
 ## Run the server
 
 ```sh
 git clone https://github.com/vedicreader/valmiki && cd valmiki
-uv sync
+uv sync --all-extras          # or pick: search, qr, push
 uv run valmiki serve --host 0.0.0.0
 ```
 
@@ -42,6 +57,7 @@ Ramabana needs one model provider on the server: a Claude Code login, a Codex lo
 | `valmiki serve [--host H] [--port 8799]` | run the server |
 | `valmiki pair [--reset]` | print the pairing links, or make a new token |
 | `valmiki bot` | list bots |
+| `valmiki bot --starter` | add the starter team and the Team room to an existing install |
 | `valmiki bot --add NAME --model sonnet --root ~/code/app --approve edits` | add a bot |
 
 | env | meaning |
@@ -50,6 +66,10 @@ Ramabana needs one model provider on the server: a Claude Code login, a Codex lo
 | `VALMIKI_HOST`, `VALMIKI_PORT` | defaults for `serve` |
 | `VALMIKI_NTFY` | an ntfy topic URL, such as `https://ntfy.sh/my-secret-topic` |
 | `VALMIKI_URL` | the URL the phone uses, so a notification opens the chat |
+| `VALMIKI_TTS` | `openai`, `elevenlabs` or `browser`. The default is the first provider that has a key, else `browser` |
+| `OPENAI_API_KEY` | server voices (`gpt-4o-mini-tts`) and transcription (`gpt-4o-mini-transcribe`) |
+| `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE` | ElevenLabs voices |
+| `VALMIKI_TTS_MODEL`, `VALMIKI_STT_MODEL` | override those models |
 | `RAMABANA_MODEL` and the rest | ramabana's own model settings apply to every bot |
 
 ## Reach it from your phone
@@ -104,8 +124,11 @@ phone (PWA / Capacitor) ──HTTP + one SSE stream──▶ valmiki (Starlette)
                                                      └─ Scheduler: due schedules → new turns
 ```
 
-- `valmiki/store.py`: SQLite tables and schedule specs.
-- `valmiki/hub.py`: agents per chat, turns in worker threads, the event bus, chat rows from events, the bots' schedule tools.
+- `valmiki/store.py`: SQLite tables (bots, chats and rooms, messages, schedules, push subscriptions) and schedule specs.
+- `valmiki/hub.py`: one agent per bot per chat, turns in worker threads, room routing and handoffs, the event bus, chat rows from events, and the bots' schedule tools.
+- `valmiki/seeds.py`: the starter team.
+- `valmiki/voice.py`: server text-to-speech and transcription.
+- `valmiki/push.py`: VAPID keys and Web Push.
 - `valmiki/app.py`: the API, pairing, SSE and the page.
 - `valmiki/web/`: the PWA. Plain JS, no build step.
 - `mobile/`: the Capacitor shell.
@@ -122,13 +145,16 @@ All routes but the page and `/api/pair` need the token: the cookie, `Authorizati
 | `POST /api/pair {token}` | set the device cookie |
 | `GET/POST /api/bots`, `PATCH/DELETE /api/bots/{bot}` | bots |
 | `GET/POST /api/bots/{bot}/threads` | chats of a bot |
+| `GET/POST /api/rooms {title, members}` | rooms; `PATCH /api/threads/{id} {members}` edits one |
 | `GET/PATCH/DELETE /api/threads/{id}` | messages, waiting asks; rename or switch model |
-| `POST /api/threads/{id}/send {text, images}` | start a turn, or steer the running one |
+| `POST /api/threads/{id}/send {text, images, to}` | start a turn, or steer the running one; `to` picks room bots |
 | `POST /api/threads/{id}/cancel` | stop the turn |
 | `POST /api/threads/{id}/asks/{ask} {ok, note, session}` | answer an approval |
 | `GET/POST /api/schedules`, `DELETE /api/schedules/{id}` | schedules |
 | `GET /api/models` | models ramabana can reach |
-| `GET /api/events` | SSE: AG-UI events tagged with `thread`, plus `USER_MESSAGE`, `BUSY`, `THREAD`, `BOTS` |
+| `GET /api/voice`, `POST /api/tts {text, bot}`, `POST /api/stt` (audio body) | voice |
+| `GET /api/push`, `POST/DELETE /api/push/sub` | Web Push key and subscriptions |
+| `GET /api/events` | SSE: AG-UI events tagged with `thread` (and `bot` in rooms), plus `USER_MESSAGE`, `SPEAKER`, `BUSY`, `THREAD`, `BOTS` |
 
 ## Tests
 
@@ -136,14 +162,12 @@ All routes but the page and `/api/pair` need the token: the cookie, `Authorizati
 uv run pytest
 ```
 
-The tests run on ramabana's scripted backend: a turn, an approval, a bot scheduling its own work, and a schedule firing.
+The tests run on ramabana's scripted backend: pairing, a turn with an approval, a bot scheduling its own work, a schedule firing, a room handoff from bot to bot, and @mention parsing. The Web Push test sends to a local endpoint, so it exercises pywebpush's real signing and encryption.
 
 ## Not yet
 
-- Rooms with several bots, and routing a message to the right bot.
-- Web Push without ntfy.
-- Voice replies.
 - Signed store builds of the mobile shell.
+- A live test of the OpenAI and ElevenLabs voice calls. They need keys this was not built with.
 
 ## License
 
