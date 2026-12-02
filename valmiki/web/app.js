@@ -3,6 +3,22 @@
 const $ = s => document.querySelector(s);
 const h = (tag, { list, ...props } = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); if (list) e.setAttribute('list', list); e.append(...kids.flat().filter(k => k != null)); return e; };
 const S = { bots: [], rooms: [], bot: null, room: null, thread: null, busy: false, speaker: '', imgs: [], live: {}, tools: {}, asks: {} };
+// Inline stroke icons, 24px grid.
+const I = {
+  back: '<path d="M15 5l-7 7 7 7"/>', menu: '<path d="M4 7h16M4 12h16M4 17h11"/>', plus: '<path d="M12 5v14M5 12h14"/>',
+  clock: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2.5h6"/>', sliders: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+  phone: '<path d="M6.5 3.5h3l1.5 4.5-2 1.3a11 11 0 0 0 5.7 5.7l1.3-2 4.5 1.5v3a2 2 0 0 1-2 2A17 17 0 0 1 4.5 5.5a2 2 0 0 1 2-2z"/>',
+  hangup: '<path d="M3 14.5c4.9-4.4 13.1-4.4 18 0l-1.6 2.6-3.6-1.4-.4-2.6a10 10 0 0 0-6.8 0l-.4 2.6-3.6 1.4z"/>',
+  clip: '<path d="M20 11.5l-7.8 7.8a5 5 0 0 1-7.1-7.1l8.2-8.2a3.3 3.3 0 0 1 4.7 4.7l-8.1 8.1a1.6 1.6 0 0 1-2.3-2.3l7.4-7.4"/>',
+  mic: '<rect x="9" y="3" width="6" height="11.5" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/>',
+  send: '<path d="M12 19V5.5M6 11l6-6 6 6"/>', stop: '<rect x="7" y="7" width="10" height="10" rx="2.5" fill="currentColor"/>',
+  speak: '<path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z"/><path d="M15.5 9.5a3.5 3.5 0 0 1 0 5M18 7a7 7 0 0 1 0 10"/>',
+  trash: '<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10 11v5.5M14 11v5.5"/>',
+  lock: '<rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5M12 14.5v2"/>',
+  bot: '<rect x="4.5" y="8" width="15" height="11" rx="3.5"/><path d="M12 8V4.5M9.5 13h0M14.5 13h0"/><circle cx="12" cy="4" r="1"/>',
+  room: '<circle cx="9" cy="9" r="3.2"/><circle cx="17" cy="10" r="2.5"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0M15 19a4 4 0 0 1 6 -3.5"/>',
+};
+const ico = n => { const e = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); e.setAttribute('viewBox', '0 0 24 24'); e.setAttribute('aria-hidden', 'true'); e.setAttribute('class', 'i'); e.innerHTML = I[n]; return e; };
 const store = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 
 // ---------- api ----------
@@ -48,7 +64,11 @@ function md(src) {
 }
 
 // ---------- screens ----------
-function show(id) { for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id; }
+const wide = matchMedia('(min-width: 1100px)');
+function show(id) { $('#app').dataset.screen = id; for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id && !(id === 'chat' && s.id === 'home' && wide.matches); mark(); }
+wide.onchange = () => $('#app').dataset.screen && show($('#app').dataset.screen);
+// Highlight the open bot or room in the list (visible beside the chat on wide screens).
+function mark() { const k = S.thread && (S.room ? S.thread.id : S.bot?.id); for (const li of $('#bots').children) li.classList.toggle('cur', !!k && li.dataset.k === k); }
 const ago = t => { const s = Date.now() / 1000 - t; return s < 60 ? 'now' : s < 3600 ? `${s / 60 | 0}m` : s < 86400 ? `${s / 3600 | 0}h` : `${s / 86400 | 0}d`; };
 const botOf = id => S.bots.find(b => b.id === id);
 const hue = id => [...(id || '')].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 7);
@@ -56,19 +76,22 @@ const av = (b, busy, cls = '') => h('span', { className: `av ${cls}${busy ? ' bu
 
 async function loadHome() {
   [S.bots, S.rooms] = await Promise.all([api('/bots'), api('/rooms')]);
-  const roomLi = r => h('li', { onclick: () => openThread(r.id) },
+  const roomLi = r => h('li', { onclick: () => openThread(r.id), tabIndex: 0, onkeydown: enter },
     h('span', { className: 'av-stack' }, r.members.slice(0, 3).map(id => av(botOf(id), false, 'mini'))),
-    h('div', { className: 'li-body' }, h('b', { textContent: r.title }), h('small', { textContent: r.last || r.members.map(id => botOf(id)?.name).join(', ') })),
+    h('div', { className: 'li-body' }, h('b', { textContent: r.title }), h('small', { textContent: (r.last || '').replace(/[`*_#>]/g, '') || r.members.map(id => botOf(id)?.name).join(', ') })),
     h('span', { className: 'li-meta' }, r.busy ? h('i', { className: 'pulse' }) : null, ago(r.at)));
-  const botLi = b => h('li', { onclick: () => openBot(b.id) }, av(b, b.busy),
+  const botLi0 = b => h('li', { onclick: () => openBot(b.id), tabIndex: 0, onkeydown: enter }, av(b, b.busy),
     h('div', { className: 'li-body' }, h('b', { textContent: b.name }), h('small', { textContent: firstLine(b.persona) || `${b.approve} · ${b.threads} chats` })),
-    h('span', { className: 'li-meta' }, b.threads ? `${b.threads}` : ''));
-  $('#bots').replaceChildren(
-    S.rooms.length ? h('li', { className: 'sect', textContent: 'Rooms' }) : null, ...S.rooms.map(roomLi),
+    h('span', { className: 'li-meta' }, b.threads ? `${b.threads} chat${b.threads > 1 ? 's' : ''}` : ''));
+  const key = (li, k) => (li.dataset.k = k, li), botLi = b => key(botLi0(b), b.id);
+  $('#bots').replaceChildren(...[
+    S.rooms.length ? h('li', { className: 'sect', textContent: 'Rooms' }) : null, ...S.rooms.map(r => key(roomLi(r), r.id)),
     h('li', { className: 'sect', textContent: 'Bots' }), ...S.bots.map(botLi),
-    S.bots.length ? null : h('li', { className: 'empty', textContent: 'No bots yet. Add one with ＋.' }));
+    S.bots.length ? null : h('li', { className: 'empty', textContent: 'No bots yet. Add one with the + button.' })].filter(Boolean));
+  mark();
 }
-const firstLine = s => (s || '').replace(/^You are [^,.]+[,.]\s*/, '').split(/(?<=\.)\s/)[0].slice(0, 90);
+const enter = e => e.key === 'Enter' && e.currentTarget.click();
+const firstLine = s => { const l = (s || '').replace(/^You are [^,.]+[,.]\s*/, '').split(/(?<=\.)\s/)[0]; return l.length > 90 ? l.slice(0, 89).trimEnd() + '…' : l; };
 
 async function openBot(id) {
   const ts = await api(`/bots/${id}/threads`);
@@ -84,11 +107,12 @@ async function openThread(id) {
   history.replaceState(null, '', '#thread=' + id);
   $('#chat-av').replaceChildren(...(S.room ? [h('span', { className: 'av-stack' }, S.room.slice(0, 3).map(b => av(b, false, 'mini')))] : [av(S.bot)]));
   $('#chat-name').textContent = S.room ? t.title : S.bot.name;
-  sub();
+  sub(); mark();
   $('#chips').replaceChildren(...(S.room || []).map(b => h('button', { type: 'button', className: 'chip', style: `--h:${hue(b.id)}`, textContent: `${b.emoji} ${b.name}`, onclick: () => mention(b) })));
   $('#chips').hidden = !S.room;
   $('#msgs').replaceChildren(...t.msgs.map(row));
-  if (!t.msgs.length) $('#msgs').append(h('div', { className: 'empty' }, S.room ? `Talk to the room. @mention a bot to pick who answers.` : `Say hello to ${S.bot.name}.`));
+  if (!t.msgs.length) $('#msgs').append(h('div', { className: 'empty' }, S.room ? h('span', { className: 'av-stack big' }, S.room.slice(0, 3).map(b => av(b, false, 'mini'))) : av(S.bot, false, 'big'),
+    h('b', { textContent: S.room ? t.title : S.bot.name }), h('span', { textContent: S.room ? 'Talk to the room. @mention a bot to pick who answers.' : firstLine(S.bot.persona) || `Say hello to ${S.bot.name}.` })));
   for (const a of t.waiting) if (!S.asks[a.id]) $('#msgs').append(askCard({ ...a, event: 'raised' }));
   setBusy(t.busy);
   show('chat'); scroll(true);
@@ -104,12 +128,12 @@ function mention(b) { const i = $('#input'); i.value = `@${b.name} ` + i.value.r
 // ---------- messages ----------
 function who(id) {
   const b = botOf(id);
-  return S.room && b ? h('div', { className: 'who-tag', style: `--h:${hue(id)}`, textContent: `${b.emoji} ${b.name}` }) : null;
+  return S.room && b ? h('div', { className: 'who-tag', style: `--h:${hue(id)}`, textContent: b.name }) : null;
 }
 function botMsg(text, bot) {
-  const e = h('div', { className: 'msg bot', style: `--h:${hue(bot)}` }, who(bot), h('div', { className: 'body', innerHTML: md(text) }));
+  const e = h('div', { className: 'msg bot' + (S.room ? ' in-room' : ''), style: `--h:${hue(bot)}` }, S.room ? av(botOf(bot), false, 'msg-av') : null, who(bot), h('div', { className: 'body', innerHTML: md(text) }));
   e.raw = text; e.bot = bot;
-  e.append(h('button', { type: 'button', className: 'say', title: 'Read aloud', textContent: '🔊', onclick: () => { Voice.stop(); Voice.say(e.raw, e.bot); } }));
+  e.append(h('button', { type: 'button', className: 'say', title: 'Read aloud', ariaLabel: 'Read aloud', onclick: () => { Voice.stop(); Voice.say(e.raw, e.bot); } }, ico('speak')));
   return e;
 }
 function row(m) {
@@ -128,7 +152,7 @@ function brief(args) {
 }
 function toolRow(name, id, nested, bot) {
   const e = h('details', { className: 'tool run' + (nested ? ' nested' : '') },
-    h('summary', {}, S.room && bot ? h('span', { className: 'tool-who', textContent: botOf(bot)?.emoji || '' }) : null, h('b', { textContent: name }), h('span', { className: 'brief' })),
+    h('summary', {}, h('i', { className: 'st' }), S.room && bot ? h('span', { className: 'tool-who', textContent: botOf(bot)?.emoji || '' }) : null, h('b', { textContent: name }), h('span', { className: 'brief' })),
     h('pre', { className: 'args' }), h('pre', { className: 'res' }));
   if (id) S.tools[id] = e;
   return e;
@@ -139,16 +163,16 @@ function done(e, res) { e.classList.replace('run', 'done'); e.querySelector('.re
 function askCard(a) {
   const answered = a.event === 'answered' || a.answer != null, b = botOf(a.bot);
   const e = h('div', { className: 'ask' + (answered ? ' answered' : '') },
-    h('div', { className: 'ask-head' }, h('span', { textContent: '🔐' }), h('b', { textContent: `${S.room && b ? b.name + ' · ' : ''}${a.tool}` })),
+    h('div', { className: 'ask-head' }, h('span', { className: 'ask-ico' }, ico('lock')), h('div', {}, h('small', { textContent: answered ? 'Approval' : `${S.room && b ? b.name : S.bot?.name || 'Bot'} asks to run` }), h('b', { textContent: a.tool }))),
     h('div', { className: 'ask-sum', textContent: rel(a.summary || '') }),
     a.preview ? h('pre', { textContent: rel(a.preview) }) : null);
   if (answered) e.append(h('div', { className: 'verdict' + (a.answer ? ' ok' : ' no'), textContent: (a.answer ? '✓ Allowed' : '✗ Denied') + (a.note ? ` · ${a.note}` : '') }));
   else {
     const say = (ok, session) => post(`/threads/${S.thread.id}/asks/${a.id}`, { ok, session }).catch(err);
     e.append(h('div', { className: 'btns' },
-      h('button', { className: 'yes', textContent: 'Allow', onclick: () => say(true) }),
-      h('button', { className: 'all', textContent: 'Allow all here', onclick: () => say(true, true) }),
-      h('button', { className: 'no', textContent: 'Deny', onclick: () => say(false) })));
+      h('button', { type: 'button', className: 'yes', textContent: 'Allow', onclick: () => say(true) }),
+      h('button', { type: 'button', className: 'no', textContent: 'Deny', onclick: () => say(false) }),
+      h('button', { type: 'button', className: 'all', textContent: 'Allow all in this chat', onclick: () => say(true, true) })));
   }
   S.asks[a.id] = e;
   return e;
@@ -158,7 +182,7 @@ function scroll(force) {
   const m = $('#msgs'), near = m.scrollHeight - m.scrollTop - m.clientHeight < 160;
   if (force || near) requestAnimationFrame(() => m.scrollTop = m.scrollHeight);
 }
-function add(e) { $('#msgs .empty')?.remove(); $('#msgs').insertBefore(e, $('#msgs .typing')); scroll(); }
+function add(e) { e.classList.add('new'); $('#msgs .empty')?.remove(); $('#msgs').insertBefore(e, $('#msgs .typing')); scroll(); }
 function err(e) { add(h('div', { className: 'msg error', textContent: '⚠ ' + (e.message || e) })); }
 
 function typingText() { const b = botOf(S.speaker) || S.bot; return `${b?.emoji || ''} ${b?.name || 'Bot'} is working`; }
@@ -172,7 +196,7 @@ function setBusy(b) {
 
 // ---------- events ----------
 function onEvent(e) {
-  if (['BOTS', 'THREAD', 'BUSY'].includes(e.type) && !S.thread) loadHome();
+  if (['BOTS', 'THREAD', 'BUSY'].includes(e.type) && (!S.thread || matchMedia('(min-width: 1100px)').matches)) { clearTimeout(S.homeT); S.homeT = setTimeout(loadHome, 250); }
   if (!S.thread || e.thread !== S.thread.id) return;
   const bot = e.bot || S.bot?.id;
   switch (e.type) {
@@ -352,10 +376,10 @@ const toggle = (label, on, onchange, hint) => h('label', { className: 'switch' }
 async function chatSheet() {
   if (S.room) return roomSheet(S.thread);
   const ts = await api(`/bots/${S.bot.id}/threads`);
-  sheet(h('h2', {}, av(S.bot, false, 'mini'), ` ${S.bot.name}`),
+  sheet(h('h2', {}, av(S.bot, false, 'mini'), S.bot.name), h('div', { className: 'lbl', textContent: 'Chats' }),
     h('ul', { className: 'sheet-list' }, ts.map(t => h('li', { className: t.id === S.thread.id ? 'cur' : '', onclick: () => { close(); openThread(t.id); } },
-      h('span', { className: 'grow', textContent: (t.busy ? '● ' : '') + t.title }), h('small', { className: 'li-meta', textContent: ago(t.at) }),
-      h('button', { type: 'button', className: 'icon sm', textContent: '🗑', title: 'Delete chat', onclick: async ev => { ev.stopPropagation(); if (confirm('Delete this chat?')) { await api(`/threads/${t.id}`, { method: 'DELETE' }); t.id === S.thread.id ? (close(), openBot(S.bot.id)) : chatSheet(); } } })))),
+      t.busy ? h('i', { className: 'pulse' }) : null, h('span', { className: 'grow', textContent: t.title }), h('small', { className: 'li-meta', textContent: ago(t.at) }),
+      h('button', { type: 'button', className: 'icon sm', title: 'Delete chat', ariaLabel: 'Delete chat', onclick: async ev => { ev.stopPropagation(); if (confirm('Delete this chat?')) { await api(`/threads/${t.id}`, { method: 'DELETE' }); t.id === S.thread.id ? (close(), openBot(S.bot.id)) : chatSheet(); } } }, ico('trash'))))),
     acts(btn('Model…', modelSheet), btn('Schedules…', () => schedSheet(S.bot.id)), btn('Bot settings…', () => botSheet(S.bot)), btn('New chat', async () => { close(); openThread((await post(`/bots/${S.bot.id}/threads`)).id); }, 'primary')));
 }
 
@@ -419,19 +443,19 @@ async function roomSheet(r) {
 function newSheet() {
   sheet(h('h2', { textContent: 'New' }),
     h('div', { className: 'big-choice' },
-      h('button', { type: 'button', onclick: () => botSheet() }, h('span', { textContent: '🤖' }), h('b', { textContent: 'Bot' }), h('small', { textContent: 'One agent with its own persona, model and folder' })),
-      h('button', { type: 'button', onclick: () => roomSheet() }, h('span', { textContent: '👥' }), h('b', { textContent: 'Room' }), h('small', { textContent: 'Several bots in one chat, handing work to each other' }))),
+      h('button', { type: 'button', onclick: () => botSheet() }, h('span', {}, ico('bot')), h('b', { textContent: 'Bot' }), h('small', { textContent: 'One agent with its own persona, model and folder' })),
+      h('button', { type: 'button', onclick: () => roomSheet() }, h('span', {}, ico('room')), h('b', { textContent: 'Room' }), h('small', { textContent: 'Several bots in one chat, handing work to each other' }))),
     acts(btn('Cancel', close)));
 }
 
 async function schedSheet(bot) {
   const ss = await api('/schedules' + (bot ? `?bot=${bot}` : '')), name = id => botOf(id)?.name || id;
   const prompt = h('input', { placeholder: 'e.g. summarise new GitHub issues' }), every = h('input', { placeholder: '15m, 2h, 1d or daily@07:30' });
-  sheet(h('h2', { textContent: '⏰ Schedules' }),
+  sheet(h('h2', { textContent: bot ? `Schedules · ${name(bot)}` : 'Schedules' }),
     h('ul', { className: 'sheet-list' }, ss.length ? ss.map(s => h('li', { onclick: () => { close(); openThread(s.thread); } },
       h('span', { className: 'grow' }, h('b', { textContent: `${bot ? '' : (botOf(s.bot)?.emoji || '') + ' ' + name(s.bot) + ' · '}${s.every}` }), h('br'), h('small', { textContent: s.prompt })),
       h('small', { className: 'li-meta', textContent: new Date(s.next * 1000).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) }),
-      h('button', { type: 'button', className: 'icon sm', textContent: '🗑', onclick: async ev => { ev.stopPropagation(); await api(`/schedules/${s.id}`, { method: 'DELETE' }); schedSheet(bot); } }))) : h('li', { className: 'muted', textContent: 'None yet. Ask a bot to remind you, or add one here.' })),
+      h('button', { type: 'button', className: 'icon sm', title: 'Delete schedule', ariaLabel: 'Delete schedule', onclick: async ev => { ev.stopPropagation(); await api(`/schedules/${s.id}`, { method: 'DELETE' }); schedSheet(bot); } }, ico('trash')))) : h('li', { className: 'muted none', textContent: 'None yet. Ask a bot to remind you, or add one here.' })),
     bot ? field('Prompt', prompt) : null, bot ? field('Every', every) : null,
     acts(btn('Close', close), bot ? btn('Add', async () => { try { await post('/schedules', { bot, prompt: prompt.value, every: every.value, thread: S.thread?.id }); schedSheet(bot); } catch (e) { alert(e.message); } }, 'primary') : null));
 }
@@ -486,6 +510,7 @@ async function boot() {
   t ? openThread(t).catch(home) : show('home');
 }
 
+for (const e of document.querySelectorAll('[data-i]')) e.prepend(ico(e.dataset.i));
 $('#pair-form').onsubmit = async e => { e.preventDefault(); if (await pair($('#pair-token').value.trim())) boot(); };
 $('#back').onclick = () => { Call.end(); home(); };
 $('#threads-btn').onclick = chatSheet;
