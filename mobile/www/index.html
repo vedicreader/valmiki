@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Valmiki</title>
+<style>
+  :root { --bg: #f4f4f5; --fg: #17212b; --muted: #6b7785; --panel: #fff; --line: #e3e6ea; --accent: #3390ec; --bad: #d64545; font: 16px/1.4 system-ui, -apple-system, sans-serif; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #0e1621; --fg: #e9edf1; --muted: #8a99a8; --panel: #17212b; --line: #233040; --accent: #5ea9f0; } }
+  body { margin: 0; min-height: 100dvh; display: grid; place-items: center; background: var(--bg); color: var(--fg); padding: 16px; box-sizing: border-box; }
+  main { width: 100%; max-width: 380px; text-align: center; }
+  input, button { font: inherit; width: 100%; box-sizing: border-box; padding: 12px; border-radius: 10px; margin-top: 8px; }
+  input { border: 1px solid var(--line); background: var(--panel); color: var(--fg); }
+  button { border: 0; background: var(--accent); color: #fff; }
+  small { color: var(--muted); display: block; margin-top: 12px; } .err { color: var(--bad); min-height: 1.2em; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🪶 Valmiki</h1>
+  <p>Paste the pairing link that <code>valmiki serve</code> prints.</p>
+  <form id="f">
+    <input id="url" type="url" inputmode="url" autocapitalize="off" placeholder="http://100.x.y.z:8799/#t=…" required>
+    <button>Connect</button>
+  </form>
+  <p id="err" class="err"></p>
+  <small>Connect your phone to the same VPN (Tailscale, WireGuard) as the server first. The app remembers the server; reinstall or clear data to change it.</small>
+</main>
+<script>
+  // First run: remember the server and go there. Later runs go straight to it.
+  const KEY = 'valmiki.server', go = u => location.replace(u);
+  const saved = localStorage.getItem(KEY);
+  if (saved && !location.hash.includes('setup')) go(saved);
+  document.getElementById('f').onsubmit = async e => {
+    e.preventDefault();
+    const raw = document.getElementById('url').value.trim(), u = new URL(raw);
+    try { await fetch(u.origin + '/api/health', { mode: 'no-cors' }); }
+    catch { document.getElementById('err').textContent = `Cannot reach ${u.origin}. Is the VPN on?`; return; }
+    localStorage.setItem(KEY, u.origin + '/');
+    go(raw);
+  };
+</script>
+</body>
+</html>

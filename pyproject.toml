@@ -1,59 +1,43 @@
 [project]
-name = "lego"
-version = "0.1.0"
-description = "Build scalable, maintainable, performant webapps one block at a time"
+name = "valmiki"
+dynamic = ["version"]
+description = "A self-hosted chat of bots, each a ramabana agent, for your phone over a VPN"
 authors = [{ name = "Karthik Rajgopal", email = "karthik.rajgopal@hotmail.com" }]
-requires-python = ">=3.13"
-license = { text = "MIT" }
-classifiers = [
-    "Development Status :: 3 - Alpha",
-    "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
-    "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.12",
-    "Topic :: Software Development :: Libraries :: Application Frameworks",
-    "Topic :: Internet :: WWW/HTTP :: Dynamic Content",
-]
+requires-python = ">=3.12"
+license = { text = "Apache-2.0" }
+readme = "README.md"
 dependencies = [
-    "apscheduler>=3.11.2",
-    "diskcache>=5.6.3",
-    "email-validator>=2.3.0",
-    "litesearch>=0.0.29",
-    "fastlucide>=0.0.7",
-    "mistletoe>=1.4.0",
-    "pyjwt>=2.11.0",
-    "python-fasthtml>=0.14.0",
-    "rclone-python>=0.1.24",
-    "rcssmin>=1.2.2",
-    "resend>=2.22.0",
-    "rjsmin>=1.2.5",
-    "ujson>=5.11.0",
+    "ramabana>=0.2.122",   # 0.2.122 sends approval asks as CUSTOM ask events in the AG-UI stream
+    "starlette>=0.46",
+    "uvicorn>=0.34",
 ]
+
+[project.optional-dependencies]
+search = ["ramabana[search]"]   # web, memory and semantic code search tools for the bots
+qr = ["segno>=1.6"]             # a pairing QR code in the terminal
+all = ["valmiki[search,qr]"]
 
 [project.scripts]
-lego-skill = "setup:install_skills"
-lego-setup = "setup:setup"
-lego-push = "setup:push_cli"
-lego-deploy = "deploy:deploy_cli"
+valmiki = "valmiki.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/Karthik777/lego"
-Issues = "https://github.com/Karthik777/lego/issues"
-
-
-[tool.hatch.build.targets.wheel]
-packages = ["lego"]
+Repository = "https://github.com/vedicreader/valmiki"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.hatch.version]
+path = "valmiki/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["valmiki"]
+
+[tool.uv.sources]
+ramabana = { path = "../ramabana", editable = true }   # until ramabana 0.2.122 is on PyPI
+
 [dependency-groups]
-dev = [
-    "cfeasy>=0.0.3",
-    "fossick>=0.0.2",
-    "gheasy>=0.0.2",
-    "koshas>=0.0.16",
-    "pytest>=9.0.3",
-    "vpseasy>=0.0.6",
-]
+dev = ["pytest>=8", "httpx>=0.28", "segno>=1.6"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

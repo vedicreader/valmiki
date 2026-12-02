@@ -1,202 +1,150 @@
-# lego
+# valmiki
 
-A FastHTML + Oat web app starter. Powers [vedicreader.com](https://vedicreader.com/).
+A self-hosted chat of bots for your phone. An open alternative to Grok-style bot apps.
 
-Clone it, connect your blocks, ship it.
+Each bot is a [ramabana](https://github.com/vedicreader/ramabana) agent on your own machine.
+It has a name, a persona, a model and a folder to work in.
+You chat with it like a contact in a messenger.
+It reads, writes, runs commands and searches the web, and asks you before each action.
+Run the server at home or on a VM. Reach it from your phone over a VPN.
 
-## Getting started
+## What you get
 
-```bash
-git clone https://github.com/Karthik777/lego.git
-cd lego
+- A roster of bots. Each bot has its own persona, model, folder and approval mode.
+- Many chats per bot. Each chat is one ramabana session, resumed after a restart.
+- Live replies. Text, tool calls and sub-agent calls stream over one SSE connection.
+- Approval cards in the chat: **Allow**, **Allow all this chat**, **Deny**.
+- Messages sent during a turn steer the running turn.
+- Stop a turn from the phone.
+- Pictures from the camera or gallery go to the model.
+- Dictation with the browser's speech recognition, where the browser has it.
+- Model switch per chat, from the models ramabana can reach on the server.
+- Schedules: `15m`, `2h`, `1d` or `daily@07:30`. You add them, or a bot adds them with its `schedule_task` tool.
+- Phone notifications through [ntfy](https://ntfy.sh) when no page is open.
+- An installable PWA, plus an Android and iOS shell in `mobile/`.
+
+## Run the server
+
+```sh
+git clone https://github.com/vedicreader/valmiki && cd valmiki
 uv sync
-uv run lego-setup       # scaffold .env.example, .github workflow, and SKILL.md files
-uv run python main.py   # http://localhost:5001
+uv run valmiki serve --host 0.0.0.0
 ```
 
-`lego-setup` is idempotent and safe to re-run. The console scripts shipped with the package:
+It prints a pairing link with a token, and a QR code when `segno` is installed (`valmiki[qr]`).
+Open the link on your phone. The page stores a cookie and the device is paired.
 
-| script | purpose |
+Ramabana needs one model provider on the server: a Claude Code login, a Codex login, a Copilot sign-in, an API key, or a local model.
+`uv run ramabana --doctor` shows what the server can reach.
+
+| command | does |
 |---|---|
-| `uv run lego-setup` | init gheasy config, git-lfs patterns, `.env.example`, deploy workflow, install skills |
-| `uv run lego-skill` | (re)install `SKILL.md` into `.claude/skills/lego/` and `.agents/skills/lego/` |
-| `uv run lego-push` | push values from `.env` to GitHub Actions secrets/vars (use `--dry-run` to preview) |
-| `uv run lego-deploy` | Docker + Hetzner + Cloudflare tunnel deploy (`compose` \| `deploy` \| `nuke` \| `env`) |
+| `valmiki serve [--host H] [--port 8799]` | run the server |
+| `valmiki pair [--reset]` | print the pairing links, or make a new token |
+| `valmiki bot` | list bots |
+| `valmiki bot --add NAME --model sonnet --root ~/code/app --approve edits` | add a bot |
+
+| env | meaning |
+|---|---|
+| `VALMIKI_HOME` | data folder, default `~/.valmiki` |
+| `VALMIKI_HOST`, `VALMIKI_PORT` | defaults for `serve` |
+| `VALMIKI_NTFY` | an ntfy topic URL, such as `https://ntfy.sh/my-secret-topic` |
+| `VALMIKI_URL` | the URL the phone uses, so a notification opens the chat |
+| `RAMABANA_MODEL` and the rest | ramabana's own model settings apply to every bot |
+
+## Reach it from your phone
+
+Keep the server off the public internet. Use a VPN.
+
+**Tailscale (simplest).** Install Tailscale on the server and the phone.
+
+```sh
+uv run valmiki serve                  # stays on 127.0.0.1
+tailscale serve --bg 8799             # https://<machine>.<tailnet>.ts.net
+```
+
+HTTPS lets the phone install the PWA with offline caching.
+Open `https://<machine>.<tailnet>.ts.net/#t=<token>` once to pair.
+
+**WireGuard or any VPN.** Bind to the VPN address: `valmiki serve --host 10.0.0.1`.
+Plain HTTP works for chat. The PWA install and service worker need HTTPS, so put Caddy or `tailscale serve` in front for those.
+
+### Install on the phone
+
+- **Android, Chrome:** menu → *Install app*.
+- **iOS, Safari:** Share → *Add to Home Screen*.
+
+### Native shell (Android and iOS)
+
+`mobile/` is a [Capacitor](https://capacitorjs.com) app. It asks once for the pairing link, remembers the server, and opens it full screen.
+It allows plain HTTP to VPN addresses, and asks for camera and microphone access.
+
+```sh
+cd mobile
+npm install
+npm run add:android    # or add:ios on a Mac
+npx cap open android   # build and run from Android Studio or Xcode
+```
+
+## Bots and safety
+
+- A bot writes only inside its folder. Reads stay there too.
+- `ask` puts every action to you. `edits` runs file edits and asks for the rest. `auto` runs everything.
+- Python in the server process is off for bots. Shell commands go through the approval gate.
+- Secrets are masked in tool output before the model or the page sees them.
+- The pairing token is in `~/.valmiki/token` (mode 600). `valmiki pair --reset` revokes every paired device.
 
 ## How it works
 
-Each feature is a block: a self-contained module with its own config, routes, and database. You connect blocks to the app in order. Auth reads the full skip list at connect time, so it goes last.
-
-```python
-# lego/app.py
-b.connect(lego)   # blog
-a.connect(lego)   # auth — always last
+```
+phone (PWA / Capacitor) ──HTTP + one SSE stream──▶ valmiki (Starlette)
+                                                     ├─ Store: sqlite — bots, threads, messages, schedules
+                                                     ├─ Hub: one ramabana Agent per live chat
+                                                     │    └─ agent.events() → AG-UI events → Bus → every page
+                                                     └─ Scheduler: due schedules → new turns
 ```
 
-Each block exposes a `connect(app)` function that registers routes, seeds data, and wires up any middleware it needs. Blocks can share a database or borrow config from each other. They can also override routes registered by earlier blocks — first in line wins.
+- `valmiki/store.py`: SQLite tables and schedule specs.
+- `valmiki/hub.py`: agents per chat, turns in worker threads, the event bus, chat rows from events, the bots' schedule tools.
+- `valmiki/app.py`: the API, pairing, SSE and the page.
+- `valmiki/web/`: the PWA. Plain JS, no build step.
+- `mobile/`: the Capacitor shell.
 
-## What's included
+Ramabana does the agent work. Its `Agent.events()` yields AG-UI events, and from ramabana 0.2.122 the approval asks arrive in the same stream as `CUSTOM` `ask` events.
+Each bot's ramabana config lives in `~/.valmiki/bots/<bot>/cfg`: history, saved approval rules, skills.
 
-**core** handles config, logging, caching, scheduled jobs, backups, and the base UI (navbar, theme switcher, page layouts). Everything else builds on it.
+## API
 
-**auth** covers email/password registration with Resend verification, Google OAuth, and GitHub OAuth. One `connect()` call sets up all routes and session middleware. Route paths are overridable via `RouteOverrides`.
+All routes but the page and `/api/pair` need the token: the cookie, `Authorization: Bearer`, or `?t=`.
 
-**hora** is Vedic planetary hours, computed in the browser from the local sunrise and sunset. It is the block that shows what "self-contained" can stretch to: it brings its own head, its own Tailwind stylesheet and its own document, so none of the app-wide chrome reaches it. It serves `/hora` here and the whole of [sankalpa.sh](https://sankalpa.sh).
+| route | does |
+|---|---|
+| `POST /api/pair {token}` | set the device cookie |
+| `GET/POST /api/bots`, `PATCH/DELETE /api/bots/{bot}` | bots |
+| `GET/POST /api/bots/{bot}/threads` | chats of a bot |
+| `GET/PATCH/DELETE /api/threads/{id}` | messages, waiting asks; rename or switch model |
+| `POST /api/threads/{id}/send {text, images}` | start a turn, or steer the running one |
+| `POST /api/threads/{id}/cancel` | stop the turn |
+| `POST /api/threads/{id}/asks/{ask} {ok, note, session}` | answer an approval |
+| `GET/POST /api/schedules`, `DELETE /api/schedules/{id}` | schedules |
+| `GET /api/models` | models ramabana can reach |
+| `GET /api/events` | SSE: AG-UI events tagged with `thread`, plus `USER_MESSAGE`, `BUSY`, `THREAD`, `BOTS` |
 
-**blog** is a full publishing block. Posts are seeded from Markdown files with YAML frontmatter. The list page uses a newspaper-style featured/sidebar/grid layout. Post detail pages support single-column or two-column newspaper layout, set per-post via `layout: newspaper` in the frontmatter. Code blocks never split across columns. To force a column break at a specific point in a post, add:
+## Tests
 
-````md
-```col
-```
-````
-
-## Project structure
-
-```
-lego/
-├── main.py
-├── lego/
-│   ├── app.py           # wire up blocks, scheduled jobs
-│   ├── auth/            # auth block
-│   ├── blog/            # blog block
-│   ├── hora/            # hora block — also serves sankalpa.sh
-│   └── core/            # config, cache, logging, backups, UI
-├── data/
-│   ├── db/              # SQLite databases
-│   ├── logs/
-│   └── cache/           # DiskCache
-└── static/
+```sh
+uv run pytest
 ```
 
-## Core utilities
+The tests run on ramabana's scripted backend: a turn, an approval, a bot scheduling its own work, and a schedule firing.
 
-### Logging
+## Not yet
 
-```python
-from lego.core import quick_lgr
-
-info, error, warn = quick_lgr()
-info("started")
-```
-
-`quick_lgr()` reads the calling file's name and uses it as the log filename. No configuration needed.
-
-### Caching
-
-```python
-from lego.core import cache
-
-@cache(ttl=3600)
-def expensive(param):
-    return compute(param)
-```
-
-DiskCache-backed with stampede protection. Keys are scoped to the function by `__qualname__` plus arguments.
-
-### Backups
-
-```python
-from lego.core.backups import run_backup, clone
-
-run_backup(src="data/db", max_ages="2,14,60")
-clone(src="data/db", bucket="my-app-db")   # Cloudflare R2 or S3 via rclone
-```
-
-`run_backup` keeps age-tiered snapshots. `clone` syncs to remote storage. Both are scheduled in `app.py` by default when `NEED_BACKUP=true`.
-
-### Distributed lock
-
-```python
-from lego.core import get_lock, release_lock
-
-if get_lock('my-job', ttl=60):
-    do_work()
-    release_lock('my-job')
-```
-
-## Auth setup
-
-Email/password:
-```
-RESEND_API_KEY=re_...
-```
-
-Google OAuth:
-```
-WANT_GOOGLE=true
-GOOGLE_CLI=...
-GOOGLE_SCRT=...
-# callback: {DOMAIN}/a/google/callback
-```
-
-GitHub OAuth:
-```
-WANT_GIT=true
-GIT_CLI=...
-GIT_SCRT=...
-# callback: {DOMAIN}/a/github/callback
-```
-
-Google and GitHub users are activated immediately. Email/password users get a verification link via Resend.
-
-To change the default route paths:
-
-```python
-from lego.core import RouteOverrides
-RouteOverrides.lgn = "/login"
-RouteOverrides.home = "/dashboard"
-RouteOverrides.skip += ["/public"]
-```
-
-## Extensions
-
-The dev toolchain that ships with lego:
-
-- **[kosha](https://github.com/vedicreader/kosha)** — indexes your repo and installed packages into a hybrid search + call graph database. Agents query it before writing code.
-- **[dockeasy](https://github.com/vedicreader/dockeasy)** — Dockerfile, Caddyfile, and Compose builder in Python. Framework-aware defaults, cache mounts by default, Cloudflare tunnel support.
-- **[vpseasy](https://github.com/vedicreader/vpseasy)** — provisions Hetzner VPS servers, deploys with Docker Compose, handles Caddy and tunnels. Same cloud-init YAML runs in local Multipass VMs and production.
-- **[cfeasy](https://github.com/vedicreader/cfeasy)** — idempotent Cloudflare DNS and Zero Trust tunnel management. One call to create a tunnel, wire the DNS, and get the token back.
-- **[gheasy](https://github.com/vedicreader/gheasy)** — GitHub Actions workflows in Python. Pre-built jobs for test, lint, and PyPI publish. Secret routing from env schema to `gh secret set`.
-
-`deploy.py` in the repo shows all of them composing together — Dockerfile, Compose stack, tunnel, VPS provision, and env wiring in one script.
-
-## Deployment
-
-lego is an ASGI app. `deploy.py` uses dockeasy + vpseasy + cfeasy for a full Hetzner + Cloudflare tunnel deploy:
-
-```bash
-uv run lego-deploy deploy    # provisions VPS, wires tunnel, deploys
-uv run lego-deploy compose   # generate docker-compose.yml only
-uv run lego-deploy nuke      # delete VPS and tunnel (irreversible)
-uv run lego-push             # push .env values to GitHub Actions
-```
-
-The app runs at [lego.sankalpa.sh](https://lego.sankalpa.sh).
-
-### Two hostnames, one deployment
-
-[sankalpa.sh](https://sankalpa.sh) is the same deployment. Not a second server, a second container, a second tunnel or even a second Cloudflare zone — the hora block already answers at `/hora`, so all the apex needs is for Caddy to know about it:
-
-```
-http://lego.sankalpa.sh {
-	reverse_proxy app:5001
-}
-http://sankalpa.sh {
-	rewrite / /hora
-	reverse_proxy app:5001
-}
-```
-
-`cloudflared` runs with `--url http://caddy`, so every hostname routed through the tunnel arrives at that same Caddy, and Caddy tells the two apart by the Host header it was going to read anyway. `deploy2prod` adds the apex as a proxied CNAME to the tunnel it just set up — proxied because an apex cannot hold a CNAME in plain DNS and Cloudflare serves one by flattening it. Any A record or parked CNAME already on the apex is replaced. If that step fails it warns with the record to add by hand, and the lego deploy carries on regardless.
-
-Only the bare `/` is rewritten, so `/static` and every other path still resolve normally on both hostnames. To move hora elsewhere, set `HORA_DOMAIN` — it feeds both the Caddyfile and the block's canonical and `og:` URLs.
-
-For remote storage, point `get_pth` in `core/cfg.py` at an S3 bucket via fsspec.
-
-## Style
-
-No ruff, no PEP 8. The code uses fastai idioms: `store_attr`, `patch`, `AttrDict`, `L`. Short functions, no docstrings unless the function name isn't enough. It reads fine on a phone.
+- Rooms with several bots, and routing a message to the right bot.
+- Web Push without ntfy.
+- Voice replies.
+- Signed store builds of the mobile shell.
 
 ## License
 
-MIT
+Apache-2.0

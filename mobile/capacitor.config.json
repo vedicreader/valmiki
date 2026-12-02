@@ -1,0 +1,12 @@
+{
+  "appId": "com.vedicreader.valmiki",
+  "appName": "Valmiki",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https",
+    "cleartext": true,
+    "allowNavigation": ["*"]
+  },
+  "android": { "allowMixedContent": true },
+  "ios": { "contentInset": "never", "limitsNavigationsToAppBoundDomains": false }
+}
