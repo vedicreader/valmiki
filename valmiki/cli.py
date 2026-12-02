@@ -44,6 +44,9 @@ def pair(a):
 def bot(a):
     from .store import Store
     st = Store(home_dir(a.home))
+    if a.starter:
+        from .seeds import seed
+        print('added', ', '.join(b['name'] for b in seed(st)) or 'nothing')
     if a.add: print(st.add_bot(a.add, emoji=a.emoji, persona=a.persona, model=a.model, root=a.root, approve=a.approve))
     for b in st.bots(): print(f"{b['emoji']} {b['id']:<16} {b['model'] or 'default':<20} {b['approve']:<6} {b['root']}")
 
@@ -59,6 +62,7 @@ def main(argv=None):
     s.add_argument('--host', default='0.0.0.0'); s.add_argument('--port', type=int, default=8799); s.add_argument('--reset', action='store_true')
     s = sp.add_parser('bot', help='list bots, or add one')
     s.add_argument('--add', metavar='NAME'); s.add_argument('--emoji', default='🤖'); s.add_argument('--persona', default='')
+    s.add_argument('--starter', action='store_true', help='add the starter team and its room')
     s.add_argument('--model', default=''); s.add_argument('--root', default=''); s.add_argument('--approve', default='ask', choices=['ask', 'edits', 'auto'])
     argv = sys.argv[1:] if argv is None else argv
     a = p.parse_args(argv)

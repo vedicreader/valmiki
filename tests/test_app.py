@@ -5,6 +5,7 @@ from starlette.testclient import TestClient
 from ramabana.agent import Approvals
 from ramabana.testing import fake_agent, ScriptedBackend, Step
 from valmiki.app import mk_app
+from valmiki.hub import mentions
 from valmiki.store import Store, next_at, parse_every
 
 def until(f, t=5):
@@ -17,12 +18,12 @@ def until(f, t=5):
 @pytest.fixture
 def env(tmp_path):
     bes = {}
-    def mk(bot, thread, cfg):
-        a, _ = fake_agent(approvals=Approvals(mode=bot['approve'], no_listener='wait', timeout=None), cfg=cfg, session_id=thread)
-        be = bes[thread] = ScriptedBackend(steps=[], token_delay=0)
+    def mk(bot, session, cfg):
+        a, _ = fake_agent(approvals=Approvals(mode='ask', no_listener='wait', timeout=None), cfg=cfg, session_id=session)
+        be = bes[session] = ScriptedBackend(steps=[], token_delay=0)
         a._be = a._be_or_none = lambda job='turn': be
         return a
-    app = mk_app(tmp_path, mk=mk, sched=False)
+    app = mk_app(tmp_path, mk=mk, sched=False, push=False)
     c = TestClient(app)
     yield app, c, bes
     app.state.hub.close()
@@ -32,13 +33,14 @@ def test_pairing_gates_the_api(env):
     assert c.get('/api/bots').status_code == 401 and c.get('/').status_code == 200
     assert c.post('/api/pair', json={'token': 'nope'}).status_code == 401
     assert c.post('/api/pair', json={'token': app.state.token}).status_code == 200
-    assert [b['name'] for b in c.get('/api/bots').json()] == ['Valmiki'], 'the cookie pairs the device and one bot is seeded'
+    assert [b['name'] for b in c.get('/api/bots').json()] == ['Valmiki', 'Coder', 'Scout', 'Scribe', 'Planner'], 'the cookie pairs the device and the starter team is seeded'
+    assert [(r['title'], len(r['members'])) for r in c.get('/api/rooms').json()] == [('Team', 5)]
 
 def test_a_turn_asks_on_the_page_and_schedules_its_own_work(env):
     app, c, bes = env
     hub, st = app.state.hub, app.state.store
     c.post('/api/pair', json={'token': app.state.token})
-    th = c.post('/api/bots/valmiki/threads').json()['id']
+    th = c.post('/api/bots/planner/threads').json()['id']
     a = hub.agent(th)
     bes[th].tools, bes[th].steps = a.tools, [Step(tool=('schedule_task', {'prompt': 'summarise my inbox', 'every': 'daily@07:30'})), Step('Done, every morning.')]
     assert c.post(f'/api/threads/{th}/send', json={'text': 'check my mail each morning'}).json() == {'state': 'started'}
@@ -72,3 +74,45 @@ def test_a_due_schedule_runs_as_a_turn_in_its_chat(env):
     until(lambda: not hub.busy(th))
     assert [(m['role'], m['text']) for m in st.msgs(th)] == [('user', '⏰ remind me to drink water'), ('bot', 'Drink water.')]
     assert st.due(time.time() + 60) == [] and st.due(time.time() + 3601), 'the next run moved an hour on'
+
+
+def test_mentions_name_bots_by_id_name_or_all():
+    bots = [dict(id='valmiki', name='Valmiki'), dict(id='scout', name='Scout'), dict(id='ops-bot', name='Ops Bot')]
+    assert mentions('@Scout look this up, then @valmiki and @scout again', bots) == ['scout', 'valmiki']
+    assert mentions('ping @OpsBot and @ops', bots) == ['ops-bot'] and mentions('hi @nobody', bots) == []
+    assert mentions('@everyone stand up', bots) == ['valmiki', 'scout', 'ops-bot']
+
+def test_a_room_hands_work_from_bot_to_bot_and_each_reads_the_others(env):
+    app, c, bes = env
+    st, hub = app.state.store, app.state.hub
+    room = st.add_room('Desk', ['scout', 'scribe'])['id']
+    for b, text in (('scout', 'Hampi is in Karnataka. @Scribe write this up.'), ('scribe', 'Written to hampi.md.')):
+        hub.agent(room, b); bes[f'{room}~{b}'].steps = [Step(text)]
+    hub.send(room, '@scout where is Hampi?')
+    until(lambda: not hub.busy(room))
+    rows = [(m['role'], m['meta'].get('bot'), m['text']) for m in st.msgs(room)]
+    assert rows == [('user', None, '@scout where is Hampi?'), ('bot', 'scout', 'Hampi is in Karnataka. @Scribe write this up.'), ('bot', 'scribe', 'Written to hampi.md.')]
+    assert st.unseen(room, 'scout')[-1]['text'] == 'Written to hampi.md.', 'scout will read what scribe said next time'
+
+def test_web_push_reaches_a_subscription_endpoint(tmp_path):
+    "pywebpush signs and encrypts for the endpoint the browser gave; a gone endpoint is dropped."
+    import base64, os, threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from cryptography.hazmat.primitives import serialization as ser
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from valmiki.push import web_push
+    got = []
+    class H(BaseHTTPRequestHandler):
+        def do_POST(self):
+            got.append((self.path, {k.lower(): v for k, v in self.headers.items()}, self.rfile.read(int(self.headers['Content-Length']))))
+            self.send_response(201 if self.path == '/live' else 410); self.end_headers()
+        def log_message(self, *a): pass
+    srv = HTTPServer(('127.0.0.1', 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
+    b64 = lambda b: base64.urlsafe_b64encode(b).rstrip(b'=').decode()
+    keys = lambda: {'p256dh': b64(ec.generate_private_key(ec.SECP256R1()).public_key().public_bytes(ser.Encoding.X962, ser.PublicFormat.UncompressedPoint)), 'auth': b64(os.urandom(16))}
+    st = Store(tmp_path)
+    for path in ('/live', '/gone'): st.add_sub({'endpoint': f'http://127.0.0.1:{srv.server_port}{path}', 'keys': keys()})
+    web_push(st, tmp_path)('🔎 Scout', 'asks: run_shell', 'vk_1')
+    srv.shutdown()
+    assert sorted(p for p, _, _ in got) == ['/gone', '/live'] and all(h['authorization'].startswith('vapid ') and h['content-encoding'] == 'aes128gcm' and h['ttl'] == '3600' and body for _, h, body in got)
+    assert [s['endpoint'].rsplit('/', 1)[1] for s in st.subs()] == ['live'], 'a 410 drops the subscription'

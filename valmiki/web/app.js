@@ -1,8 +1,9 @@
 'use strict';
-// Valmiki client: bots → threads → a live chat over one SSE stream.
+// Valmiki client: bots and rooms → chats → a live conversation over one SSE stream, with voice.
 const $ = s => document.querySelector(s);
 const h = (tag, { list, ...props } = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); if (list) e.setAttribute('list', list); e.append(...kids.flat().filter(k => k != null)); return e; };
-const S = { bots: [], bot: null, thread: null, busy: false, imgs: [], live: {}, tools: {}, asks: {} };
+const S = { bots: [], rooms: [], bot: null, room: null, thread: null, busy: false, speaker: '', imgs: [], live: {}, tools: {}, asks: {} };
+const store = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 
 // ---------- api ----------
 async function api(path, opts = {}) {
@@ -21,7 +22,8 @@ function inline(s) {
   return esc(s).replace(/`([^`]+)`/g, '<code>$1</code>')
     .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|\W)\*([^*\n]+)\*(?=\W|$)/g, '$1<i>$2</i>')
     .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
-    .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>');
+    .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>')
+    .replace(/(^|\s)@([\w-]+)/g, '$1<span class="mention">@$2</span>');
 }
 function md(src) {
   const out = [], lines = src.split('\n');
@@ -48,74 +50,104 @@ function md(src) {
 // ---------- screens ----------
 function show(id) { for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id; }
 const ago = t => { const s = Date.now() / 1000 - t; return s < 60 ? 'now' : s < 3600 ? `${s / 60 | 0}m` : s < 86400 ? `${s / 3600 | 0}h` : `${s / 86400 | 0}d`; };
+const botOf = id => S.bots.find(b => b.id === id);
+const hue = id => [...(id || '')].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 7);
+const av = (b, busy, cls = '') => h('span', { className: `av ${cls}${busy ? ' busy' : ''}`, textContent: b?.emoji || '🤖', style: `--h:${hue(b?.id)}` });
 
-async function loadBots() {
-  S.bots = await api('/bots');
-  $('#bots').replaceChildren(...S.bots.map(b => h('li', { onclick: () => openBot(b.id) },
-    h('span', { className: 'av' + (b.busy ? ' busy' : ''), textContent: b.emoji || '🤖' }),
-    h('div', { className: 'li-body' }, h('b', { textContent: b.name }), h('small', { textContent: `${b.model || 'default model'} · ${b.approve} · ${b.threads} chats` }))
-  )));
-  if (!S.bots.length) $('#bots').append(h('p', { className: 'empty', textContent: 'No bots yet. Add one with ＋.' }));
+async function loadHome() {
+  [S.bots, S.rooms] = await Promise.all([api('/bots'), api('/rooms')]);
+  const roomLi = r => h('li', { onclick: () => openThread(r.id) },
+    h('span', { className: 'av-stack' }, r.members.slice(0, 3).map(id => av(botOf(id), false, 'mini'))),
+    h('div', { className: 'li-body' }, h('b', { textContent: r.title }), h('small', { textContent: r.last || r.members.map(id => botOf(id)?.name).join(', ') })),
+    h('span', { className: 'li-meta' }, r.busy ? h('i', { className: 'pulse' }) : null, ago(r.at)));
+  const botLi = b => h('li', { onclick: () => openBot(b.id) }, av(b, b.busy),
+    h('div', { className: 'li-body' }, h('b', { textContent: b.name }), h('small', { textContent: firstLine(b.persona) || `${b.approve} · ${b.threads} chats` })),
+    h('span', { className: 'li-meta' }, b.threads ? `${b.threads}` : ''));
+  $('#bots').replaceChildren(
+    S.rooms.length ? h('li', { className: 'sect', textContent: 'Rooms' }) : null, ...S.rooms.map(roomLi),
+    h('li', { className: 'sect', textContent: 'Bots' }), ...S.bots.map(botLi),
+    S.bots.length ? null : h('li', { className: 'empty', textContent: 'No bots yet. Add one with ＋.' }));
 }
+const firstLine = s => (s || '').replace(/^You are [^,.]+[,.]\s*/, '').split(/(?<=\.)\s/)[0].slice(0, 90);
 
-async function openBot(id, thread) {
-  S.bot = S.bots.find(b => b.id === id) || (await loadBots(), S.bots.find(b => b.id === id));
-  if (!S.bot) return home();
+async function openBot(id) {
   const ts = await api(`/bots/${id}/threads`);
-  await openThread(thread || (ts[0] || await post(`/bots/${id}/threads`)).id);
+  await openThread((ts[0] || await post(`/bots/${id}/threads`)).id);
 }
 
 async function openThread(id) {
   const t = await api(`/threads/${id}`);
-  if (!S.bot || S.bot.id !== t.bot) { await loadBots(); S.bot = S.bots.find(b => b.id === t.bot); }
+  if (!S.bots.length || t.members.some(b => !botOf(b)) || (t.bot && !botOf(t.bot))) await loadHome();
+  S.room = t.members.length ? t.members.map(botOf).filter(Boolean) : null;
+  S.bot = S.room ? S.room[0] : botOf(t.bot);
   S.thread = t; S.live = {}; S.tools = {}; S.asks = {};
-  location.hash = 'thread=' + id;
-  $('#chat-emoji').textContent = S.bot.emoji || '🤖';
-  $('#chat-name').textContent = S.bot.name;
+  history.replaceState(null, '', '#thread=' + id);
+  $('#chat-av').replaceChildren(...(S.room ? [h('span', { className: 'av-stack' }, S.room.slice(0, 3).map(b => av(b, false, 'mini')))] : [av(S.bot)]));
+  $('#chat-name').textContent = S.room ? t.title : S.bot.name;
   sub();
+  $('#chips').replaceChildren(...(S.room || []).map(b => h('button', { type: 'button', className: 'chip', style: `--h:${hue(b.id)}`, textContent: `${b.emoji} ${b.name}`, onclick: () => mention(b) })));
+  $('#chips').hidden = !S.room;
   $('#msgs').replaceChildren(...t.msgs.map(row));
-  if (!t.msgs.length) $('#msgs').append(h('p', { className: 'empty', textContent: `Say hello to ${S.bot.name}.` }));
+  if (!t.msgs.length) $('#msgs').append(h('div', { className: 'empty' }, S.room ? `Talk to the room. @mention a bot to pick who answers.` : `Say hello to ${S.bot.name}.`));
   for (const a of t.waiting) if (!S.asks[a.id]) $('#msgs').append(askCard({ ...a, event: 'raised' }));
   setBusy(t.busy);
   show('chat'); scroll(true);
 }
 
-function sub() { const t = S.thread; $('#chat-sub').textContent = `${t.title} · ${t.model_name || t.model || S.bot.model || 'default model'}`; }
-function home() { S.thread = null; history.replaceState(null, '', '#'); show('home'); loadBots(); }
+function sub() {
+  const t = S.thread;
+  $('#chat-sub').textContent = S.room ? S.room.map(b => b.name).join(', ') : `${t.title} · ${t.model_name || t.model || S.bot.model || 'default model'}`;
+}
+function home() { S.thread = null; S.room = null; history.replaceState(null, '', '#'); show('home'); loadHome(); }
+function mention(b) { const i = $('#input'); i.value = `@${b.name} ` + i.value.replace(/^@\S+\s*/, ''); i.focus(); grow(); }
 
 // ---------- messages ----------
+function who(id) {
+  const b = botOf(id);
+  return S.room && b ? h('div', { className: 'who-tag', style: `--h:${hue(id)}`, textContent: `${b.emoji} ${b.name}` }) : null;
+}
+function botMsg(text, bot) {
+  const e = h('div', { className: 'msg bot', style: `--h:${hue(bot)}` }, who(bot), h('div', { className: 'body', innerHTML: md(text) }));
+  e.raw = text; e.bot = bot;
+  e.append(h('button', { type: 'button', className: 'say', title: 'Read aloud', textContent: '🔊', onclick: () => { Voice.stop(); Voice.say(e.raw, e.bot); } }));
+  return e;
+}
 function row(m) {
-  if (m.role === 'user') return h('div', { className: 'msg user', textContent: m.text });
-  if (m.role === 'bot') return h('div', { className: 'msg bot', innerHTML: md(m.text) });
+  if (m.role === 'user') return h('div', { className: 'msg user', innerHTML: inline(m.text).replace(/\n/g, '<br>') });
+  if (m.role === 'bot') return botMsg(m.text, m.meta.bot || S.bot?.id);
   if (m.role === 'error') return h('div', { className: 'msg error', textContent: '⚠ ' + m.text });
-  if (m.role === 'ask') return askCard(m.meta);
-  if (m.role === 'tool') { const e = toolRow(m.text, m.meta.call, m.meta.nested); setArgs(e, m.meta.args); if (m.meta.done) done(e, m.meta.result); return e; }
+  if (m.role === 'ask') return askCard({ ...m.meta, bot: m.meta.bot });
+  if (m.role === 'tool') { const e = toolRow(m.text, m.meta.call, m.meta.nested, m.meta.bot); setArgs(e, m.meta.args); if (m.meta.done) done(e, m.meta.result); return e; }
   return h('div');
 }
 
-const rel = s => S.bot?.root ? s.split(S.bot.root.replace(/\/$/, '') + '/').join('') : s;
+const rel = s => S.bots.reduce((acc, b) => b.root ? acc.split(b.root.replace(/\/$/, '') + '/').join('') : acc, s || '');
 function brief(args) {
   try { const a = JSON.parse(args); return rel(Object.values(a).map(v => typeof v === 'string' ? v : JSON.stringify(v)).join(' ')).replace(/\s+/g, ' ').slice(0, 90); }
   catch { return ''; }
 }
-function toolRow(name, id, nested) {
-  const e = h('details', { className: 'tool run' + (nested ? ' nested' : '') }, h('summary', {}, h('b', { textContent: name }), h('span', { className: 'brief' })), h('pre', { className: 'args' }), h('pre', { className: 'res' }));
+function toolRow(name, id, nested, bot) {
+  const e = h('details', { className: 'tool run' + (nested ? ' nested' : '') },
+    h('summary', {}, S.room && bot ? h('span', { className: 'tool-who', textContent: botOf(bot)?.emoji || '' }) : null, h('b', { textContent: name }), h('span', { className: 'brief' })),
+    h('pre', { className: 'args' }), h('pre', { className: 'res' }));
   if (id) S.tools[id] = e;
   return e;
 }
 function setArgs(e, args) { if (!args) return; e.querySelector('.brief').textContent = ' ' + brief(args); e.querySelector('.args').textContent = args; }
-function done(e, res) { e.classList.replace('run', 'done'); e.querySelector('.res').textContent = res || ''; }
+function done(e, res) { e.classList.replace('run', 'done'); e.querySelector('.res').textContent = rel(res || ''); }
 
 function askCard(a) {
-  const answered = a.event === 'answered' || a.answer != null;
+  const answered = a.event === 'answered' || a.answer != null, b = botOf(a.bot);
   const e = h('div', { className: 'ask' + (answered ? ' answered' : '') },
-    h('b', { textContent: `🔐 ${a.tool}: ${rel(a.summary || '')}` }), a.preview ? h('pre', { textContent: rel(a.preview) }) : null);
-  if (answered) e.append(h('div', { className: 'verdict', textContent: (a.answer ? '✓ allowed' : '✗ refused') + (a.note ? ` · ${a.note}` : '') }));
+    h('div', { className: 'ask-head' }, h('span', { textContent: '🔐' }), h('b', { textContent: `${S.room && b ? b.name + ' · ' : ''}${a.tool}` })),
+    h('div', { className: 'ask-sum', textContent: rel(a.summary || '') }),
+    a.preview ? h('pre', { textContent: rel(a.preview) }) : null);
+  if (answered) e.append(h('div', { className: 'verdict' + (a.answer ? ' ok' : ' no'), textContent: (a.answer ? '✓ Allowed' : '✗ Denied') + (a.note ? ` · ${a.note}` : '') }));
   else {
     const say = (ok, session) => post(`/threads/${S.thread.id}/asks/${a.id}`, { ok, session }).catch(err);
     e.append(h('div', { className: 'btns' },
       h('button', { className: 'yes', textContent: 'Allow', onclick: () => say(true) }),
-      h('button', { className: 'all', textContent: 'Allow all this chat', onclick: () => say(true, true) }),
+      h('button', { className: 'all', textContent: 'Allow all here', onclick: () => say(true, true) }),
       h('button', { className: 'no', textContent: 'Deny', onclick: () => say(false) })));
   }
   S.asks[a.id] = e;
@@ -129,28 +161,32 @@ function scroll(force) {
 function add(e) { $('#msgs .empty')?.remove(); $('#msgs').insertBefore(e, $('#msgs .typing')); scroll(); }
 function err(e) { add(h('div', { className: 'msg error', textContent: '⚠ ' + (e.message || e) })); }
 
+function typingText() { const b = botOf(S.speaker) || S.bot; return `${b?.emoji || ''} ${b?.name || 'Bot'} is working`; }
 function setBusy(b) {
-  S.busy = b; $('#stop').hidden = !b;
-  $('#input').placeholder = b ? 'Add to the running turn…' : 'Message';
+  S.busy = b; $('#stop').hidden = !b; if (!b) S.speaker = '';
+  $('#input').placeholder = b ? 'Add to the running turn…' : S.room ? 'Message the room' : 'Message';
   $('#msgs .typing')?.remove();
-  if (b) $('#msgs').append(h('div', { className: 'typing', textContent: `${S.bot.name} is working` }));
+  if (b) $('#msgs').append(h('div', { className: 'typing' }, h('span', { className: 'dots' }, h('i'), h('i'), h('i')), h('span', { className: 'typing-txt', textContent: typingText() })));
   scroll();
 }
 
 // ---------- events ----------
 function onEvent(e) {
-  if (e.type === 'BOTS' || e.type === 'THREAD' || e.type === 'BUSY') { if (!S.thread) loadBots(); }
+  if (['BOTS', 'THREAD', 'BUSY'].includes(e.type) && !S.thread) loadHome();
   if (!S.thread || e.thread !== S.thread.id) return;
+  const bot = e.bot || S.bot?.id;
   switch (e.type) {
-    case 'USER_MESSAGE': add(row({ role: 'user', text: e.text })); break;
+    case 'USER_MESSAGE': add(row({ role: 'user', text: e.text, meta: {} })); break;
     case 'THREAD': api(`/threads/${e.thread}`).then(t => { S.thread.title = t.title; sub(); }); break;
-    case 'BUSY': setBusy(e.busy); if (!e.busy) openThread(e.thread); break;
-    case 'TEXT_MESSAGE_START': add(S.live[e.messageId] = h('div', { className: 'msg bot' })); S.live[e.messageId].raw = ''; break;
-    case 'TEXT_MESSAGE_CONTENT': { const m = S.live[e.messageId]; if (m) { m.raw += e.delta; m.innerHTML = md(m.raw); scroll(); } break; }
-    case 'TOOL_CALL_START': add(toolRow(e.toolCallName, e.toolCallId, e.parentMessageId in S.tools)); break;
+    case 'SPEAKER': S.speaker = e.bot; const t = $('#msgs .typing-txt'); if (t) t.textContent = typingText(); break;
+    case 'BUSY': setBusy(e.busy); if (!e.busy) { Call.turnDone(); openThread(e.thread); } break;
+    case 'TEXT_MESSAGE_START': add(S.live[e.messageId] = botMsg('', bot)); break;
+    case 'TEXT_MESSAGE_CONTENT': { const m = S.live[e.messageId]; if (m) { m.raw += e.delta; m.querySelector('.body').innerHTML = md(m.raw); scroll(); } break; }
+    case 'TEXT_MESSAGE_END': { const m = S.live[e.messageId]; if (m && m.raw.trim() && (Voice.auto || Call.on)) Voice.say(m.raw, m.bot); break; }
+    case 'TOOL_CALL_START': add(toolRow(e.toolCallName, e.toolCallId, e.parentMessageId in S.tools, bot)); break;
     case 'TOOL_CALL_ARGS': S.tools[e.toolCallId] && setArgs(S.tools[e.toolCallId], e.delta); break;
     case 'TOOL_CALL_RESULT': S.tools[e.toolCallId] && done(S.tools[e.toolCallId], e.content); break;
-    case 'CUSTOM': if (e.name === 'ask') { const old = S.asks[e.value.id], card = askCard(e.value); old ? old.replaceWith(card) : add(card); if (e.value.event === 'raised') buzz(); } break;
+    case 'CUSTOM': if (e.name === 'ask') { const old = S.asks[e.value.id], card = askCard({ ...e.value, bot }); old ? old.replaceWith(card) : add(card); if (e.value.event === 'raised') { buzz(); Call.asked(); } } break;
     case 'RUN_ERROR': err(e.message); break;
   }
 }
@@ -163,15 +199,118 @@ function connect() {
   es.onmessage = m => onEvent(JSON.parse(m.data));
 }
 
+// ---------- voice: speak replies, listen for speech ----------
+const Voice = {
+  server: '', stt: '', auto: store.get('vk.speak') === '1', chain: Promise.resolve(), audio: null,
+  clean: t => t.replace(/```[\s\S]*?```/g, ' (code) ').replace(/`([^`]+)`/g, '$1').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/https?:\/\/\S+/g, 'a link').replace(/[#*_>|]/g, '').replace(/\s+/g, ' ').trim(),
+  pick(bot) {
+    const vs = speechSynthesis.getVoices().filter(v => v.lang.startsWith((navigator.language || 'en').slice(0, 2)));
+    return vs.length ? vs[hue(bot) % vs.length] : null;
+  },
+  say(text, bot) {
+    const t = Voice.clean(text);
+    if (!t) return Voice.chain;
+    return Voice.chain = Voice.chain.then(() => Voice.server ? Voice.serverSay(t, bot) : Voice.browserSay(t, bot)).catch(() => {});
+  },
+  async serverSay(text, bot) {
+    const r = await fetch('/api/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, bot }) });
+    if (!r.ok) return Voice.browserSay(text, bot);
+    const url = URL.createObjectURL(await r.blob());
+    await new Promise(ok => { Voice.audio = new Audio(url); Voice.audio.onended = Voice.audio.onerror = ok; Voice.audio.play().catch(ok); });
+    URL.revokeObjectURL(url);
+  },
+  browserSay(text, bot) {
+    if (!('speechSynthesis' in window)) return;
+    return new Promise(ok => {
+      const u = new SpeechSynthesisUtterance(text), v = Voice.pick(bot);
+      if (v) u.voice = v;
+      u.pitch = 0.9 + (hue(bot) % 5) * 0.05; u.onend = u.onerror = ok;
+      speechSynthesis.speak(u);
+    });
+  },
+  stop() { speechSynthesis?.cancel(); Voice.audio?.pause(); Voice.chain = Promise.resolve(); },
+  canListen: () => !!(window.SpeechRecognition || window.webkitSpeechRecognition) || (!!Voice.stt && !!navigator.mediaDevices?.getUserMedia),
+  // One utterance: browser recognition when there is one, else a recording sent to the server. `onPart` gets interim text.
+  listen(onPart = () => {}) {
+    const R = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (R) return new Promise((ok, no) => {
+      const r = new R(); let final = '';
+      r.lang = navigator.language || 'en-US'; r.interimResults = true; r.continuous = false;
+      r.onresult = ev => { final = [...ev.results].map(x => x[0].transcript).join(''); onPart(final); };
+      r.onerror = e => e.error === 'no-speech' ? ok('') : no(new Error(e.error));
+      r.onend = () => ok(final.trim());
+      Voice.rec = r; r.start();
+    });
+    return Voice.record();
+  },
+  async record() {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const rec = new MediaRecorder(stream), parts = [], ctx = new AudioContext(), an = ctx.createAnalyser();
+    ctx.createMediaStreamSource(stream).connect(an);
+    const buf = new Uint8Array(an.fftSize);
+    let spoke = false, quiet = 0;
+    const loud = () => { an.getByteTimeDomainData(buf); return Math.max(...buf.map(v => Math.abs(v - 128))) > 12; };
+    const blob = await new Promise(ok => {
+      rec.ondataavailable = e => parts.push(e.data);
+      rec.onstop = () => ok(new Blob(parts, { type: rec.mimeType }));
+      rec.start();
+      Voice.rec = { stop: () => rec.state !== 'inactive' && rec.stop() };
+      const tick = setInterval(() => {
+        if (loud()) { spoke = true; quiet = 0; } else quiet += 100;
+        if ((spoke && quiet > 1200) || quiet > 8000) { clearInterval(tick); Voice.rec.stop(); }
+      }, 100);
+      setTimeout(() => Voice.rec.stop(), 30000);
+    });
+    stream.getTracks().forEach(t => t.stop()); ctx.close();
+    if (!spoke) return '';
+    const r = await fetch('/api/stt', { method: 'POST', headers: { 'Content-Type': blob.type }, body: blob });
+    return r.ok ? (await r.json()).text.trim() : '';
+  },
+  cancel() { Voice.rec?.stop?.(); },
+};
+
+// Hands-free: listen, send, wait for the reply to be spoken, listen again.
+const Call = {
+  on: false,
+  set(state) { $('#call-state').textContent = state; $('#call').dataset.state = state; },
+  async start() {
+    if (!Voice.canListen()) return alert('This browser cannot listen. Set OPENAI_API_KEY on the server for transcription.');
+    Call.on = true; $('#call').hidden = false; $('#call-who').textContent = S.room ? S.thread.title : `${S.bot.emoji} ${S.bot.name}`;
+    Call.loop();
+  },
+  async loop() {
+    while (Call.on && !S.busy) {
+      Call.set('Listening…');
+      let text = '';
+      try { text = await Voice.listen(p => Call.set('“' + p + '”')); } catch (e) { Call.set('Mic error: ' + e.message); return; }
+      if (!Call.on) return;
+      if (!text) continue;
+      Call.set('Thinking…');
+      await post(`/threads/${S.thread.id}/send`, { text }).catch(err);
+      return;
+    }
+  },
+  asked() { if (Call.on) { Call.set('Waiting for your approval'); Voice.say('I need your approval on screen.', S.speaker || S.bot?.id); } },
+  async turnDone() {
+    if (!Call.on) return;
+    Call.set('Speaking…');
+    await Voice.chain;
+    if (Call.on) Call.loop();
+  },
+  end() { Call.on = false; Voice.cancel(); Voice.stop(); $('#call').hidden = true; },
+};
+
 // ---------- composer ----------
 async function send(ev) {
   ev.preventDefault();
   const text = $('#input').value.trim(), images = S.imgs;
   if (!text && !images.length) return;
   $('#input').value = ''; grow(); S.imgs = []; $('#thumbs').replaceChildren();
+  Voice.stop();
   try { await post(`/threads/${S.thread.id}/send`, { text, images }); } catch (e) { err(e); }
 }
-function grow() { const t = $('#input'); t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; }
+function grow() { const t = $('#input'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, innerHeight * .4) + 'px'; $('#composer').classList.toggle('typed', !!t.value.trim() || S.imgs.length > 0); }
 
 function shrink(file, max = 1600) {
   return new Promise(ok => {
@@ -184,35 +323,40 @@ function shrink(file, max = 1600) {
   });
 }
 async function attach(e) {
-  for (const f of e.target.files) { const d = await shrink(f); S.imgs.push(d); $('#thumbs').append(h('img', { src: d })); }
-  e.target.value = '';
+  for (const f of e.target.files) {
+    const d = await shrink(f); S.imgs.push(d);
+    const t = h('span', { className: 'thumb' }, h('img', { src: d }), h('button', { type: 'button', textContent: '×', onclick: () => { S.imgs.splice(S.imgs.indexOf(d), 1); t.remove(); grow(); } }));
+    $('#thumbs').append(t);
+  }
+  e.target.value = ''; grow();
 }
 
-function dictation() {
-  const R = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!R) return;
-  const r = new R(); r.interimResults = true; r.continuous = false;
-  let base = '';
-  r.onresult = ev => { $('#input').value = base + [...ev.results].map(x => x[0].transcript).join(''); grow(); };
-  r.onend = () => $('#mic').classList.remove('send');
-  $('#mic').hidden = false;
-  $('#mic').onclick = () => { base = $('#input').value ? $('#input').value + ' ' : ''; $('#mic').classList.add('send'); r.start(); };
+async function dictate() {
+  const mic = $('#mic');
+  if (mic.classList.contains('on')) return Voice.cancel();
+  const base = $('#input').value ? $('#input').value + ' ' : '';
+  mic.classList.add('on');
+  try { const t = await Voice.listen(p => { $('#input').value = base + p; grow(); }); if (t) $('#input').value = base + t; grow(); }
+  catch (e) { err(e); }
+  finally { mic.classList.remove('on'); }
 }
 
 // ---------- sheets ----------
-function sheet(...kids) { $('#sheet-body').replaceChildren(...kids.flat().filter(k => k != null)); $('#sheet').showModal(); }
+function sheet(...kids) { $('#sheet-body').replaceChildren(...kids.flat().filter(k => k != null)); if (!$('#sheet').open) $('#sheet').showModal(); }
 const close = () => $('#sheet').close();
-const field = (label, input) => h('label', {}, label, input);
+const field = (label, input, hint) => h('label', {}, h('span', { className: 'lbl', textContent: label }), input, hint ? h('small', { className: 'hint', textContent: hint }) : null);
 const acts = (...b) => h('div', { className: 'acts' }, ...b);
 const btn = (text, onclick, cls = '') => h('button', { type: 'button', textContent: text, onclick, className: cls });
+const toggle = (label, on, onchange, hint) => h('label', { className: 'switch' }, h('span', { className: 'lbl' }, label, hint ? h('small', { className: 'hint', textContent: hint }) : null), h('input', { type: 'checkbox', role: 'switch', checked: on, onchange: e => onchange(e.target.checked) }));
 
-async function threadsSheet() {
+async function chatSheet() {
+  if (S.room) return roomSheet(S.thread);
   const ts = await api(`/bots/${S.bot.id}/threads`);
-  sheet(h('h2', { textContent: `${S.bot.emoji} ${S.bot.name} · chats` }),
+  sheet(h('h2', {}, av(S.bot, false, 'mini'), ` ${S.bot.name}`),
     h('ul', { className: 'sheet-list' }, ts.map(t => h('li', { className: t.id === S.thread.id ? 'cur' : '', onclick: () => { close(); openThread(t.id); } },
-      h('span', { textContent: (t.busy ? '● ' : '') + t.title }), h('small', { className: 'li-meta', textContent: ago(t.at) }),
-      h('button', { type: 'button', className: 'icon', textContent: '🗑', title: 'Delete', onclick: async ev => { ev.stopPropagation(); if (confirm('Delete this chat?')) { await api(`/threads/${t.id}`, { method: 'DELETE' }); t.id === S.thread.id ? (close(), openBot(S.bot.id)) : threadsSheet(); } } })))),
-    acts(btn('Model…', modelSheet), btn('Schedules…', () => schedSheet(S.bot.id)), btn('New chat', async () => { close(); openThread((await post(`/bots/${S.bot.id}/threads`)).id); }, 'primary')));
+      h('span', { className: 'grow', textContent: (t.busy ? '● ' : '') + t.title }), h('small', { className: 'li-meta', textContent: ago(t.at) }),
+      h('button', { type: 'button', className: 'icon sm', textContent: '🗑', title: 'Delete chat', onclick: async ev => { ev.stopPropagation(); if (confirm('Delete this chat?')) { await api(`/threads/${t.id}`, { method: 'DELETE' }); t.id === S.thread.id ? (close(), openBot(S.bot.id)) : chatSheet(); } } })))),
+    acts(btn('Model…', modelSheet), btn('Schedules…', () => schedSheet(S.bot.id)), btn('Bot settings…', () => botSheet(S.bot)), btn('New chat', async () => { close(); openThread((await post(`/bots/${S.bot.id}/threads`)).id); }, 'primary')));
 }
 
 let models = null;
@@ -223,43 +367,105 @@ async function modelList() {
 
 async function modelSheet() {
   const inp = h('input', { value: S.thread.model || '', placeholder: S.bot.model || 'bot default', list: 'models' });
-  sheet(h('h2', { textContent: 'Model for this chat' }), await modelList(), field('model', inp),
+  sheet(h('h2', { textContent: 'Model for this chat' }), await modelList(), field('Model', inp, 'Leave empty for the bot’s default.'),
     acts(btn('Cancel', close), btn('Switch', async () => { try { await api(`/threads/${S.thread.id}`, { method: 'PATCH', body: { model: inp.value.trim() } }); S.thread.model = inp.value.trim(); sub(); close(); } catch (e) { alert(e.message); } }, 'primary')));
 }
 
+let voiceInfo = { tts: '', voices: [] };
 async function botSheet(b) {
-  const isNew = !b; b = b || { name: '', emoji: '🤖', persona: '', model: '', root: '', approve: 'ask', web: 1 };
+  const isNew = !b; b = b || { name: '', emoji: '🤖', persona: '', model: '', root: '', approve: 'ask', web: 1, voice: '' };
   const f = {
-    name: h('input', { value: b.name, required: true }), emoji: h('input', { value: b.emoji, maxLength: 4 }),
-    persona: h('textarea', { value: b.persona, rows: 4, placeholder: 'Who the bot is and how it should work' }),
+    name: h('input', { value: b.name, required: true, placeholder: 'e.g. Ops' }), emoji: h('input', { value: b.emoji, maxLength: 4, className: 'emoji-in' }),
+    persona: h('textarea', { value: b.persona, rows: 5, placeholder: 'You are Ops. You watch the servers and…' }),
     model: h('input', { value: b.model, list: 'models', placeholder: 'ramabana default' }),
     root: h('input', { value: b.root, placeholder: 'its own folder under ~/.valmiki' }),
-    approve: h('select', {}, ['ask', 'edits', 'auto'].map(v => h('option', { value: v, textContent: { ask: 'ask before every action', edits: 'file edits run, the rest ask', auto: 'run everything' }[v], selected: v === b.approve }))),
-    web: h('input', { type: 'checkbox', checked: !!b.web }),
+    approve: h('select', {}, ['ask', 'edits', 'auto'].map(v => h('option', { value: v, textContent: { ask: 'Ask before every action', edits: 'File edits run, the rest ask', auto: 'Run everything' }[v], selected: v === b.approve }))),
+    voice: h('select', {}, h('option', { value: '', textContent: 'Default' }), voiceInfo.voices.map(v => h('option', { value: v, textContent: v, selected: v === b.voice }))),
+    web: b.web,
   };
   const save = async () => {
-    const body = { name: f.name.value.trim(), emoji: f.emoji.value.trim(), persona: f.persona.value, model: f.model.value.trim(), approve: f.approve.value, web: f.web.checked ? 1 : 0, ...(f.root.value.trim() ? { root: f.root.value.trim() } : {}) };
+    const body = { name: f.name.value.trim(), emoji: f.emoji.value.trim(), persona: f.persona.value, model: f.model.value.trim(), approve: f.approve.value, web: f.web ? 1 : 0, voice: f.voice.value, ...(f.root.value.trim() ? { root: f.root.value.trim() } : {}) };
     if (!body.name) return alert('A bot needs a name');
     const r = isNew ? await post('/bots', body) : await api(`/bots/${b.id}`, { method: 'PATCH', body });
-    close(); await loadBots();
-    if (isNew) openBot(r.id); else { S.bot = S.bots.find(x => x.id === r.id); $('#chat-name').textContent = S.bot.name; $('#chat-emoji').textContent = S.bot.emoji; sub(); }
+    close(); await loadHome();
+    if (isNew) openBot(r.id); else if (S.thread) openThread(S.thread.id);
   };
   sheet(h('h2', { textContent: isNew ? 'New bot' : `${b.emoji} ${b.name}` }), await modelList(),
-    field('name', f.name), field('emoji', f.emoji), field('persona', f.persona), field('model', f.model),
-    field('folder it works in', f.root), field('approvals', f.approve), h('label', { style: 'flex-direction:row;align-items:center;gap:8px' }, f.web, 'web tools'),
-    acts(isNew ? null : btn('Delete bot', async () => { if (confirm(`Delete ${b.name} and its chats?`)) { await api(`/bots/${b.id}`, { method: 'DELETE' }); close(); home(); } }, 'danger'),
+    h('div', { className: 'row2' }, field('Emoji', f.emoji), field('Name', f.name)), field('Persona', f.persona, 'Who the bot is, what it does, how it should answer.'),
+    field('Model', f.model), field('Folder it works in', f.root), field('Approvals', f.approve),
+    voiceInfo.tts ? field('Voice', f.voice, `Spoken by ${voiceInfo.tts}.`) : null,
+    toggle('Web tools', !!b.web, v => f.web = v, 'Search and read the web.'),
+    acts(isNew ? null : btn('Delete', async () => { if (confirm(`Delete ${b.name} and its chats?`)) { await api(`/bots/${b.id}`, { method: 'DELETE' }); close(); home(); } }, 'danger'),
       btn('Cancel', close), btn(isNew ? 'Create' : 'Save', save, 'primary')));
 }
 
+async function roomSheet(r) {
+  const isNew = !r, have = new Set(r ? r.members : S.bots.map(b => b.id));
+  const title = h('input', { value: r ? r.title : '', placeholder: 'e.g. Trip planning' });
+  const boxes = S.bots.map(b => h('label', { className: 'pick' }, h('input', { type: 'checkbox', value: b.id, checked: have.has(b.id) }), av(b, false, 'mini'), h('span', { textContent: b.name })));
+  const save = async () => {
+    const members = boxes.map(l => l.querySelector('input')).filter(i => i.checked).map(i => i.value);
+    try {
+      const out = isNew ? await post('/rooms', { title: title.value.trim() || 'Room', members }) : await api(`/threads/${r.id}`, { method: 'PATCH', body: { title: title.value.trim(), members } });
+      close(); await loadHome(); openThread(out.id);
+    } catch (e) { alert(e.message); }
+  };
+  sheet(h('h2', { textContent: isNew ? 'New room' : r.title }), field('Name', title),
+    h('div', { className: 'lbl', textContent: 'Members · the first one leads and answers when nobody is @mentioned' }), h('div', { className: 'picks' }, boxes),
+    acts(isNew ? null : btn('Delete room', async () => { if (confirm('Delete this room and its messages?')) { await api(`/threads/${r.id}`, { method: 'DELETE' }); close(); home(); } }, 'danger'),
+      btn('Cancel', close), btn(isNew ? 'Create' : 'Save', save, 'primary')));
+}
+
+function newSheet() {
+  sheet(h('h2', { textContent: 'New' }),
+    h('div', { className: 'big-choice' },
+      h('button', { type: 'button', onclick: () => botSheet() }, h('span', { textContent: '🤖' }), h('b', { textContent: 'Bot' }), h('small', { textContent: 'One agent with its own persona, model and folder' })),
+      h('button', { type: 'button', onclick: () => roomSheet() }, h('span', { textContent: '👥' }), h('b', { textContent: 'Room' }), h('small', { textContent: 'Several bots in one chat, handing work to each other' }))),
+    acts(btn('Cancel', close)));
+}
+
 async function schedSheet(bot) {
-  const ss = await api('/schedules' + (bot ? `?bot=${bot}` : '')), name = id => (S.bots.find(b => b.id === id) || {}).name || id;
+  const ss = await api('/schedules' + (bot ? `?bot=${bot}` : '')), name = id => botOf(id)?.name || id;
   const prompt = h('input', { placeholder: 'e.g. summarise new GitHub issues' }), every = h('input', { placeholder: '15m, 2h, 1d or daily@07:30' });
   sheet(h('h2', { textContent: '⏰ Schedules' }),
     h('ul', { className: 'sheet-list' }, ss.length ? ss.map(s => h('li', { onclick: () => { close(); openThread(s.thread); } },
-      h('span', { textContent: `${bot ? '' : name(s.bot) + ' · '}${s.every} · ${s.prompt}` }), h('small', { className: 'li-meta', textContent: 'next ' + new Date(s.next * 1000).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) }),
-      h('button', { type: 'button', className: 'icon', textContent: '🗑', onclick: async ev => { ev.stopPropagation(); await api(`/schedules/${s.id}`, { method: 'DELETE' }); schedSheet(bot); } }))) : h('li', { textContent: 'None yet. Bots can also schedule their own work when you ask.' })),
-    bot ? field('prompt', prompt) : null, bot ? field('every', every) : null,
+      h('span', { className: 'grow' }, h('b', { textContent: `${bot ? '' : (botOf(s.bot)?.emoji || '') + ' ' + name(s.bot) + ' · '}${s.every}` }), h('br'), h('small', { textContent: s.prompt })),
+      h('small', { className: 'li-meta', textContent: new Date(s.next * 1000).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) }),
+      h('button', { type: 'button', className: 'icon sm', textContent: '🗑', onclick: async ev => { ev.stopPropagation(); await api(`/schedules/${s.id}`, { method: 'DELETE' }); schedSheet(bot); } }))) : h('li', { className: 'muted', textContent: 'None yet. Ask a bot to remind you, or add one here.' })),
+    bot ? field('Prompt', prompt) : null, bot ? field('Every', every) : null,
     acts(btn('Close', close), bot ? btn('Add', async () => { try { await post('/schedules', { bot, prompt: prompt.value, every: every.value, thread: S.thread?.id }); schedSheet(bot); } catch (e) { alert(e.message); } }, 'primary') : null));
+}
+
+// ---------- settings: voice, notifications, theme ----------
+const b64u = s => Uint8Array.from(atob((s + '='.repeat((4 - s.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+async function pushState() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !isSecureContext) return 'unsupported';
+  const { key } = await api('/push');
+  if (!key) return 'off-server';
+  const reg = await navigator.serviceWorker.ready;
+  return (await reg.pushManager.getSubscription()) ? 'on' : 'off';
+}
+async function setPush(on) {
+  const reg = await navigator.serviceWorker.ready, cur = await reg.pushManager.getSubscription();
+  if (!on) { if (cur) { await api('/push/sub', { method: 'DELETE', body: cur.toJSON() }); await cur.unsubscribe(); } return; }
+  if (await Notification.requestPermission() !== 'granted') throw new Error('Notifications are blocked for this site.');
+  const { key } = await api('/push');
+  const s = cur || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(key) });
+  await post('/push/sub', s.toJSON());
+}
+function theme(v) { v === 'auto' ? document.documentElement.removeAttribute('data-theme') : document.documentElement.dataset.theme = v; store.set('vk.theme', v); }
+
+async function settingsSheet() {
+  const ps = await pushState().catch(() => 'unsupported');
+  const why = { unsupported: 'Needs HTTPS and an installed app (on iOS, Add to Home Screen first).', 'off-server': 'Install valmiki[push] on the server.' }[ps];
+  const th = h('select', { onchange: e => theme(e.target.value) }, ['auto', 'light', 'dark'].map(v => h('option', { value: v, textContent: v[0].toUpperCase() + v.slice(1), selected: v === store.get('vk.theme', 'auto') })));
+  sheet(h('h2', { textContent: 'Settings' }),
+    toggle('Read replies aloud', Voice.auto, v => { Voice.auto = v; store.set('vk.speak', v ? '1' : '0'); if (!v) Voice.stop(); },
+      Voice.server ? `Voices from ${Voice.server} on the server.` : 'Voices from this device.'),
+    ps === 'on' || ps === 'off' ? toggle('Notifications', ps === 'on', async v => { try { await setPush(v); } catch (e) { alert(e.message); settingsSheet(); } }, 'When a bot asks for approval or finishes while the app is closed.')
+      : h('div', { className: 'muted' }, h('b', { textContent: 'Notifications · ' }), why),
+    field('Theme', th),
+    acts(btn('Unpair this device', async () => { if (confirm('Unpair this device?')) { await post('/unpair').catch(() => {}); location.reload(); } }, 'danger'), btn('Done', close, 'primary')));
 }
 
 // ---------- pairing & boot ----------
@@ -270,27 +476,32 @@ async function pair(token) {
 }
 
 async function boot() {
+  theme(store.get('vk.theme', 'auto'));
   const hash = new URLSearchParams(location.hash.slice(1));
   if (hash.get('t')) { await pair(hash.get('t')); history.replaceState(null, '', location.pathname); }
-  try { await loadBots(); } catch { return; }
+  try { await loadHome(); } catch { return; }
   connect();
+  api('/voice').then(v => { voiceInfo = v; Voice.server = v.tts; Voice.stt = v.stt; $('#mic').hidden = !Voice.canListen(); $('#call-btn').hidden = !Voice.canListen(); }).catch(() => {});
   const t = new URLSearchParams(location.hash.slice(1)).get('thread');
   t ? openThread(t).catch(home) : show('home');
 }
 
 $('#pair-form').onsubmit = async e => { e.preventDefault(); if (await pair($('#pair-token').value.trim())) boot(); };
-$('#back').onclick = home;
-$('#threads-btn').onclick = threadsSheet;
-$('#chat-who').onclick = threadsSheet;
-$('#bot-btn').onclick = () => botSheet(S.bot);
-$('#add-bot').onclick = () => botSheet();
+$('#back').onclick = () => { Call.end(); home(); };
+$('#threads-btn').onclick = chatSheet;
+$('#chat-who').onclick = chatSheet;
+$('#call-btn').onclick = () => Call.on ? Call.end() : Call.start();
+$('#hangup').onclick = Call.end;
+$('#add-bot').onclick = newSheet;
 $('#sched-all').onclick = () => schedSheet();
+$('#settings').onclick = settingsSheet;
 $('#composer').onsubmit = send;
 $('#input').oninput = grow;
 $('#input').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !matchMedia('(pointer: coarse)').matches) send(e); };
 $('#file').onchange = attach;
+$('#mic').onclick = dictate;
 $('#stop').onclick = () => post(`/threads/${S.thread.id}/cancel`);
 $('#sheet').onclick = e => { if (e.target === $('#sheet')) close(); };
-dictation();
+if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = () => {};
 if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js');
 boot();

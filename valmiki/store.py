@@ -6,13 +6,17 @@ __all__ = ['Store', 'uid', 'parse_every', 'next_at']
 
 SCHEMA = '''
 create table if not exists bots(id text primary key, name text, emoji text, persona text, model text, root text,
-  approve text default 'ask', web int default 1, max_cost real, at real);
-create table if not exists threads(id text primary key, bot text, title text, model text, at real);
+  approve text default 'ask', web int default 1, max_cost real, at real, voice text default '');
+create table if not exists threads(id text primary key, bot text, title text, model text, at real, members text default '');
+create table if not exists subs(endpoint text primary key, data text, at real);
 create table if not exists msgs(id integer primary key, thread text, role text, text text, meta text, at real);
 create table if not exists schedules(id text primary key, bot text, thread text, prompt text, every text, next real, on_ int default 1, at real);
 create index if not exists msgs_thread on msgs(thread, id);
 '''
-BOT_COLS = ('name', 'emoji', 'persona', 'model', 'root', 'approve', 'web', 'max_cost')
+BOT_COLS = ('name', 'emoji', 'persona', 'model', 'root', 'approve', 'web', 'max_cost', 'voice')
+#: columns added after the first release, as `(table, column, sql type)`
+ADDED = (('bots', 'voice', "text default ''"), ('threads', 'members', "text default ''"))
+ROOM = ''   #: the `bot` of a room thread; its bots are in `members`
 
 def uid(pre=''): return pre + uuid.uuid4().hex[:10]
 
@@ -41,7 +45,10 @@ class Store:
         self.home = Path(home); self.home.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(self.home/'valmiki.db', check_same_thread=False)
         self.db.row_factory, self.lock = _row, threading.Lock()
-        with self.lock: self.db.executescript(SCHEMA)
+        with self.lock:
+            self.db.executescript(SCHEMA)
+            for t, c, typ in ADDED:
+                if c not in {r['name'] for r in self.db.execute(f'pragma table_info({t})')}: self.db.execute(f'alter table {t} add column {c} {typ}')
 
     def q(self, sql, *a):
         with self.lock, self.db: return self.db.execute(sql, a).fetchall()
@@ -53,12 +60,13 @@ class Store:
     def bot(self, id): return self.one('select * from bots where id=?', id)
     def bot_dir(self, id): return self.home/'bots'/id
 
-    def add_bot(self, name, emoji='🪶', persona='', model='', root='', approve='ask', web=1, max_cost=None):
+    def add_bot(self, name, emoji='🪶', persona='', model='', root='', approve='ask', web=1, max_cost=None, voice=''):
         id = re.sub(r'[^a-z0-9]+', '-', name.lower()).strip('-') or uid()
         if self.bot(id): id = f'{id}-{uid()[:4]}'
         root = root or str(self.bot_dir(id)/'work')
         Path(root).expanduser().mkdir(parents=True, exist_ok=True)
-        self.q('insert into bots values(?,?,?,?,?,?,?,?,?,?)', id, name, emoji, persona, model, root, approve, int(web), max_cost, time.time())
+        self.q('insert into bots(id,name,emoji,persona,model,root,approve,web,max_cost,at,voice) values(?,?,?,?,?,?,?,?,?,?,?)',
+               id, name, emoji, persona, model, root, approve, int(web), max_cost, time.time(), voice)
         return self.bot(id)
 
     def set_bot(self, id, **kw):
@@ -68,19 +76,29 @@ class Store:
 
     def del_bot(self, id):
         for t in self.threads(id): self.del_thread(t['id'])
+        for r in self.rooms(): self.set_thread(r['id'], members=[b for b in json.loads(r['members'] or '[]') if b != id])
         self.q('delete from bots where id=?', id)
 
     # threads
     def threads(self, bot): return self.q('select * from threads where bot=? order by at desc', bot)
     def thread(self, id): return self.one('select * from threads where id=?', id)
 
-    def add_thread(self, bot, title='New chat'):
+    def add_thread(self, bot, title='New chat', members=()):
         id = uid('vk_')
-        self.q('insert into threads values(?,?,?,?,?)', id, bot, title, '', time.time())
+        self.q('insert into threads(id,bot,title,model,at,members) values(?,?,?,?,?,?)', id, bot, title, '', time.time(), json.dumps(list(members)) if members else '')
         return self.thread(id)
 
+    # rooms: threads with several bots
+    def rooms(self): return self.q('select * from threads where bot=? order by at desc', ROOM)
+    def add_room(self, title, members): return self.add_thread(ROOM, title, members)
+    def members(self, thread):
+        "The bot ids of a room, in order; the first leads. Empty for a one-bot chat."
+        t = self.thread(thread)
+        return [b for b in json.loads(t['members'] or '[]') if self.bot(b)] if t and t['bot'] == ROOM else []
+
     def set_thread(self, id, **kw):
-        kw = {k: v for k, v in kw.items() if k in ('title', 'model', 'at')}
+        if 'members' in kw: kw['members'] = json.dumps(list(kw['members']))
+        kw = {k: v for k, v in kw.items() if k in ('title', 'model', 'at', 'members')}
         if kw: self.q(f"update threads set {', '.join(f'{k}=?' for k in kw)} where id=?", *kw.values(), id)
         return self.thread(id)
 
@@ -106,7 +124,19 @@ class Store:
         rows = self.q("select * from msgs where thread=? and id>? and not (role='bot' and text='') order by id desc limit ?", thread, after, n)[::-1]
         return [{**r, 'meta': json.loads(r['meta'] or '{}')} for r in rows]
 
-    def last_msg(self, thread): return self.one('select role, text, at from msgs where thread=? order by id desc limit 1', thread)
+    def last_msg(self, thread): return self.one("select role, text, at from msgs where thread=? and role in ('user','bot') and text!='' order by id desc limit 1", thread)
+
+    def unseen(self, thread, bot):
+        "The room's user and bot messages since `bot` last spoke, oldest first."
+        rows = self.q("select * from msgs where thread=? and role in ('user','bot') and text!='' order by id", thread)
+        rows = [{**r, 'meta': json.loads(r['meta'] or '{}')} for r in rows]
+        last = max((i for i, r in enumerate(rows) if r['role'] == 'bot' and r['meta'].get('bot') == bot), default=-1)
+        return rows[last + 1:]
+
+    # web push subscriptions
+    def subs(self): return [json.loads(r['data']) for r in self.q('select data from subs')]
+    def add_sub(self, sub): self.q('insert or replace into subs values(?,?,?)', sub['endpoint'], json.dumps(sub), time.time())
+    def del_sub(self, endpoint): self.q('delete from subs where endpoint=?', endpoint)
 
     # schedules
     def schedules(self, bot=None):

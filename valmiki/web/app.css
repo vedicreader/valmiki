@@ -112,3 +112,47 @@ dialog::backdrop { background: #0007; }
 .pair-box button { border: 0; border-radius: 10px; padding: 10px 16px; background: var(--accent); color: #fff; }
 .err { color: var(--bad); min-height: 1.2em; }
 .empty { color: var(--muted); text-align: center; margin: auto; padding: 24px; }
+
+/* rooms, voice, settings */
+.sect { background: none !important; cursor: default !important; padding: 14px 16px 4px !important; font-size: .75rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); border: 0 !important; }
+.av { background: hsl(var(--h, 210) 45% 50% / .18); }
+.av.mini { width: 26px; height: 26px; font-size: .9rem; }
+.av-stack { display: flex; flex: none; width: 46px; flex-wrap: wrap; gap: 2px; justify-content: center; }
+.li-meta { display: flex; align-items: center; gap: 6px; }
+.pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--good); animation: pulse 1.2s infinite; }
+.who-tag { font-size: .78rem; font-weight: 600; color: hsl(var(--h) 55% 45%); margin-bottom: 2px; }
+.msg.bot { position: relative; padding-right: 28px; }
+.msg .say { position: absolute; right: 4px; bottom: 4px; border: 0; background: none; font-size: .8rem; opacity: .35; padding: 2px; }
+.msg .say:hover { opacity: 1; }
+.mention { color: var(--accent); font-weight: 600; }
+.tool-who { margin-right: 4px; }
+.ask-head { display: flex; gap: 6px; align-items: center; }
+.ask-sum { overflow-wrap: anywhere; font-size: .9rem; margin: 2px 0 4px; }
+.verdict.ok { color: var(--good); } .verdict.no { color: var(--bad); }
+.typing { display: flex; align-items: center; gap: 8px; }
+.typing::after { content: none; }
+.dots { display: inline-flex; gap: 3px; } .dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); animation: pulse 1s infinite; }
+.dots i:nth-child(2) { animation-delay: .2s; } .dots i:nth-child(3) { animation-delay: .4s; }
+#chips { display: flex; gap: 6px; overflow-x: auto; padding: 2px 2px 6px; }
+#chips[hidden] { display: none; }
+.chip { flex: none; border: 1px solid var(--line); background: hsl(var(--h) 45% 50% / .12); border-radius: 999px; padding: 4px 10px; font-size: .82rem; }
+.thumb { position: relative; } .thumb button { position: absolute; top: -6px; right: -6px; border: 0; border-radius: 50%; width: 20px; height: 20px; background: var(--bad); color: #fff; font-size: .8rem; line-height: 1; }
+#mic.on { color: var(--bad); animation: pulse 1s infinite; }
+#call { position: absolute; inset: auto 0 0 0; margin: 0 auto; max-width: 900px; padding: 18px 16px calc(18px + env(safe-area-inset-bottom)); background: var(--panel); border-top: 1px solid var(--line); text-align: center; z-index: 5; }
+#call[hidden] { display: none; }
+#call-who { font-weight: 600; } #call-state { color: var(--muted); margin: 6px 0 12px; min-height: 1.4em; }
+#hangup { width: 56px; height: 56px; border-radius: 50%; border: 0; background: var(--bad); color: #fff; font-size: 1.4rem; }
+.screen { position: relative; }
+.switch { flex-direction: row !important; align-items: center; justify-content: space-between; gap: 12px; }
+.switch .lbl { display: flex; flex-direction: column; color: var(--fg); font-size: .95rem; }
+.hint { color: var(--muted); font-size: .78rem; }
+.lbl { color: var(--muted); font-size: .85rem; }
+.row2 { display: grid; grid-template-columns: 72px 1fr; gap: 10px; }
+.picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px; }
+.pick { flex-direction: row !important; align-items: center; gap: 8px !important; color: var(--fg) !important; font-size: .95rem !important; padding: 6px; border: 1px solid var(--line); border-radius: 10px; }
+.big-choice { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.big-choice button { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; border: 1px solid var(--line); background: var(--bg); border-radius: 12px; padding: 12px; }
+.big-choice span { font-size: 1.6rem; } .big-choice small { color: var(--muted); }
+.muted { color: var(--muted); font-size: .9rem; }
+.grow { flex: 1; min-width: 0; }
+.icon.sm { font-size: 1rem; }

@@ -14,7 +14,7 @@ class Scheduler:
             if self.store.thread(s['thread']) is None: self.store.del_schedule(s['id']); continue
             if self.hub.busy(s['thread']): continue
             self.store.bump(s['id'], s['every'])
-            self.hub.send(s['thread'], f"⏰ {s['prompt']}")
+            self.hub.send(s['thread'], f"⏰ {s['prompt']}", to=[s['bot']] if self.store.members(s['thread']) else None)
             out.append(s['id'])
         return out
 

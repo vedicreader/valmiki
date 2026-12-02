@@ -29,20 +29,22 @@
   </section>
 
   <section id="home" class="screen" hidden>
-    <header class="bar"><h1>Valmiki</h1><span id="conn" class="dot" title="connection"></span><button id="sched-all" class="icon" title="Schedules">⏰</button></header>
+    <header class="bar"><h1>Valmiki</h1><span id="conn" class="dot" title="Connection"></span><button id="sched-all" class="icon" title="Schedules">⏰</button><button id="settings" class="icon" title="Settings">⚙</button></header>
     <ul id="bots" class="list"></ul>
-    <button id="add-bot" class="fab" title="New bot">＋</button>
+    <button id="add-bot" class="fab" title="New bot or room">＋</button>
   </section>
 
   <section id="chat" class="screen" hidden>
     <header class="bar">
       <button id="back" class="icon" title="Back">‹</button>
-      <div id="chat-who" class="who"><span id="chat-emoji" class="av"></span><div><b id="chat-name"></b><small id="chat-sub"></small></div></div>
-      <button id="threads-btn" class="icon" title="Chats">☰</button>
-      <button id="bot-btn" class="icon" title="Bot settings">⚙</button>
+      <div id="chat-who" class="who"><span id="chat-av"></span><div><b id="chat-name"></b><small id="chat-sub"></small></div></div>
+      <button id="call-btn" class="icon" title="Voice call" hidden>📞</button>
+      <button id="threads-btn" class="icon" title="Chats and settings">☰</button>
     </header>
     <main id="msgs"></main>
+    <div id="call" hidden><div id="call-who"></div><div id="call-state">Listening…</div><button id="hangup" type="button" title="End call">✕</button></div>
     <form id="composer">
+      <div id="chips" hidden></div>
       <div id="thumbs"></div>
       <div class="row">
         <label class="icon" title="Attach a picture">📎<input id="file" type="file" accept="image/*" multiple hidden></label>

@@ -15,7 +15,10 @@ dependencies = [
 [project.optional-dependencies]
 search = ["ramabana[search]"]   # web, memory and semantic code search tools for the bots
 qr = ["segno>=1.6"]             # a pairing QR code in the terminal
-all = ["valmiki[search,qr]"]
+all = ["valmiki[search,qr,push]"]
+push = [
+    "pywebpush>=2.0",
+]
 
 [project.scripts]
 valmiki = "valmiki.cli:main"
