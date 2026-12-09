@@ -91,7 +91,7 @@ async function loadHome() {
   mark();
 }
 const enter = e => e.key === 'Enter' && e.currentTarget.click();
-const firstLine = s => { const l = (s || '').replace(/^You are [^,.]+[,.]\s*/, '').split(/(?<=\.)\s/)[0]; return l.length > 90 ? l.slice(0, 89).trimEnd() + '…' : l; };
+const firstLine = s => { let l = (s || '').replace(/^You are [^,.]+[,.]\s*/, '').split(/(?<=\.)\s/)[0]; l = l.charAt(0).toUpperCase() + l.slice(1); return l.length > 90 ? l.slice(0, 89).trimEnd() + '…' : l; };
 
 async function openBot(id) {
   const ts = await api(`/bots/${id}/threads`);

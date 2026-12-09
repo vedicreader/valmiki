@@ -45,7 +45,7 @@ It prints a pairing link with a token, and a QR code when `segno` is installed (
 Open the link on your phone. The page stores a cookie and the device is paired.
 
 Ramabana needs one model provider on the server: a Claude Code login, a Codex login, a Copilot sign-in, an API key, or a local model.
-`uv run ramabana --doctor` shows what the server can reach.
+`uv run --with 'ramabana[cli]' ramabana --doctor` shows what the server can reach. `GET /api/models` lists the same models.
 
 | command | does |
 |---|---|
