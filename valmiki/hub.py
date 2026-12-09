@@ -85,7 +85,7 @@ def route_prompt(bots, text):
 
 class Persist:
     "Keep one turn's AG-UI events as chat rows, in the order they started: bot text, tool calls, asks and errors."
-    def __init__(self, store, thread, bot=''): self.store, self.thread, self.bot, self.text, self.tools, self.asks, self.last = store, thread, bot, {}, {}, {}, ''
+    def __init__(self, store, thread, bot=''): self.store, self.thread, self.bot, self.text, self.tools, self.asks, self.last, self.calls = store, thread, bot, {}, {}, {}, '', set()
 
     def add(self, role, text, **meta): return self.store.add_msg(self.thread, role, text, bot=self.bot, **meta)
 
@@ -96,7 +96,9 @@ class Persist:
         elif t == 'TEXT_MESSAGE_END' and (m := self.text.pop(e['messageId'], None)):
             if txt := m[1].strip(): self.last = txt; s.set_text(m[0], txt)
             else: s.del_msg(m[0])
-        elif t == 'TOOL_CALL_START': self.tools[e['toolCallId']] = self.add('tool', e['toolCallName'], call=e['toolCallId'], nested=e.get('parentMessageId') in self.tools)
+        elif t == 'TOOL_CALL_START':   # a background helper's calls arrive after the call that started it has returned
+            self.tools[e['toolCallId']] = self.add('tool', e['toolCallName'], call=e['toolCallId'], nested=e.get('parentMessageId') in self.calls)
+            self.calls.add(e['toolCallId'])
         elif t == 'TOOL_CALL_ARGS' and (i := self.tools.get(e['toolCallId'])): s.set_meta(i, args=e['delta'][:CLIP])
         elif t == 'TOOL_CALL_RESULT' and (i := self.tools.pop(e['toolCallId'], None)): s.set_meta(i, result=str(e.get('content', ''))[:CLIP], done=True)
         elif t == 'CUSTOM' and e.get('name') == 'ask': self.ask(e['value'])

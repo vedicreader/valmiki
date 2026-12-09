@@ -5,7 +5,7 @@ from starlette.testclient import TestClient
 from ramabana.agent import Approvals
 from ramabana.testing import fake_agent, ScriptedBackend, Step
 from valmiki.app import mk_app
-from valmiki.hub import mentions
+from valmiki.hub import Persist, mentions
 from valmiki.store import Store, next_at, parse_every
 
 def until(f, t=5):
@@ -86,6 +86,16 @@ def test_a_once_schedule_runs_one_time_and_is_then_gone(env):
     assert app.state.sched.tick(time.time() + 3601) == [s['id']]
     until(lambda: not hub.busy(th))
     assert st.msgs(th)[-1]['text'] == 'Call the bank.' and st.schedules() == [], 'it fired once and was removed'
+
+def test_a_background_helpers_calls_nest_under_its_start_after_that_call_returned(tmp_path):
+    st = Store(tmp_path)
+    th = st.add_thread(st.add_bot('Ops')['id'])['id']
+    p = Persist(st, th)
+    for e in [dict(type='TOOL_CALL_START', toolCallId='d1', toolCallName='delegate_async'),
+              dict(type='TOOL_CALL_RESULT', toolCallId='d1', content='started run_x'),   # returns at once
+              dict(type='TOOL_CALL_START', toolCallId='s1', toolCallName='web_search', parentMessageId='d1'),
+              dict(type='TOOL_CALL_START', toolCallId='t1', toolCallName='view_file', parentMessageId='m1')]: p(e)
+    assert [(m['text'], m['meta']['nested']) for m in st.msgs(th)] == [('delegate_async', False), ('web_search', True), ('view_file', False)]
 
 def test_a_due_schedule_runs_as_a_turn_in_its_chat(env):
     app, c, bes = env
