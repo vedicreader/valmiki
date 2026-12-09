@@ -36,6 +36,15 @@ Run the server at home or on a VM. Reach it from your phone over a VPN.
 ## Run the server
 
 ```sh
+uv tool install 'valmiki[all]'   # or pick: search, qr, push
+valmiki serve                    # listens on 127.0.0.1; see "Reach it from your phone"
+```
+
+On a Mac, Valmiki.app runs the server and keeps it running: `brew install --cask vedicreader/tap/valmiki`. See `mac/README.md`.
+
+From a checkout:
+
+```sh
 git clone https://github.com/vedicreader/valmiki && cd valmiki
 uv sync --all-extras          # or pick: search, qr, push
 uv run valmiki serve --host 0.0.0.0
