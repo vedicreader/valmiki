@@ -11,4 +11,4 @@ package = false
 environments = ["sys_platform == 'darwin' and platform_machine == 'arm64'"]
 
 [tool.uv.sources]
-valmiki = { git = "https://github.com/vedicreader/valmiki", rev = "0233adf2ccd3178276ec066d77fb109be06f3088" }
+valmiki = { git = "https://github.com/vedicreader/valmiki", rev = "53550494bd0a2d6224ed29585417ed9022e0b4c7" }
