@@ -10,7 +10,7 @@ from starlette.staticfiles import StaticFiles
 from .hub import Hub, decode_image
 from .sched import Scheduler
 from .seeds import seed
-from .store import Store, parse_every
+from .store import Store, next_at
 from . import voice
 
 __all__ = ['mk_app', 'token_for', 'fanout']
@@ -138,7 +138,7 @@ def mk_routes(store, hub, token, push_key=None):
 
     async def add_schedule(req):
         d = await body(req)
-        try: parse_every(d.get('every', ''))
+        try: next_at(d.get('every', ''))
         except ValueError as e: return err(str(e))
         th = d.get('thread') or store.add_thread(d['bot'], f"⏰ {d['prompt'][:50]}")['id']
         return ok(store.add_schedule(d['bot'], th, d['prompt'], d['every']))

@@ -55,14 +55,37 @@ def test_a_turn_asks_on_the_page_and_schedules_its_own_work(env):
     assert [s['prompt'] for s in c.get('/api/schedules').json()] == ['summarise my inbox']
 
 def test_schedule_specs(tmp_path):
-    assert parse_every('15m') == 900 and parse_every('1d') == 86400 and parse_every('daily@7:05') == (7, 5)
-    with pytest.raises(ValueError): parse_every('sometimes')
-    now = time.mktime((2026, 12, 2, 8, 0, 0, 0, 0, -1))
+    assert parse_every('15m') == 900 and parse_every('1d') == 86400 and parse_every('daily@7:05') == (7, 5, tuple(range(7)))
+    assert parse_every('Mon, Fri@18:00') == (18, 0, (0, 4))
+    for bad in ('sometimes', 'funday@09:00', 'mon@25:00'):
+        with pytest.raises(ValueError): parse_every(bad)
+    now = time.mktime((2026, 12, 2, 8, 0, 0, 0, 0, -1))  # a Wednesday
     assert next_at('daily@07:30', now) - now == 23.5 * 3600 and next_at('daily@09:00', now) - now == 3600
+    assert next_at('wed@09:00', now) - now == 3600 and next_at('wed@07:00', now) - now == 7 * 86400 - 3600
+    assert time.localtime(next_at('mon,fri@09:00', now))[:4] == (2026, 12, 4, 9)
     st = Store(tmp_path)
     b = st.add_bot('Ops Bot'); t = st.add_thread(b['id'])
     s = st.add_schedule(b['id'], t['id'], 'ping', '1h')
     assert b['id'] == 'ops-bot' and not st.due() and [x['id'] for x in st.due(time.time() + 3601)] == [s['id']]
+
+def test_a_once_schedule_runs_one_time_and_is_then_gone(env):
+    app, c, bes = env
+    st, hub = app.state.store, app.state.hub
+    at = time.mktime((2026, 12, 10, 18, 0, 0, 0, 0, -1))
+    assert parse_every('once@2026-12-10 18:00') == at and parse_every('Once@2026-12-10T18:00') == at
+    assert next_at('once@2026-12-10 18:00', at - 60) == at
+    for bad in ('once@2026-13-01 09:00', 'once@tomorrow'):
+        with pytest.raises(ValueError): parse_every(bad)
+    with pytest.raises(ValueError, match='past'): next_at('once@2020-01-01 09:00')
+    c.post('/api/pair', json={'token': app.state.token})
+    assert c.post('/api/schedules', json={'bot': 'valmiki', 'prompt': 'x', 'every': 'once@2020-01-01 09:00'}).status_code == 400
+    th = st.add_thread('valmiki')['id']
+    hub.agent(th); bes[th].steps = [Step('Call the bank.')]
+    when = time.localtime(time.time() + 3600)
+    s = st.add_schedule('valmiki', th, 'remind me to call the bank', time.strftime('once@%Y-%m-%d %H:%M', when))
+    assert app.state.sched.tick(time.time() + 3601) == [s['id']]
+    until(lambda: not hub.busy(th))
+    assert st.msgs(th)[-1]['text'] == 'Call the bank.' and st.schedules() == [], 'it fired once and was removed'
 
 def test_a_due_schedule_runs_as_a_turn_in_its_chat(env):
     app, c, bes = env

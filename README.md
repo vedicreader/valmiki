@@ -29,7 +29,7 @@ Run the server at home or on a VM. Reach it from your phone over a VPN.
   - 📞 call mode is hands-free: it listens, sends, speaks the reply, and listens again.
   - 🎙 dictates into the composer. It uses the browser's speech recognition, or server transcription where the browser has none (iOS home-screen apps).
 - Model switch per chat, from the models ramabana can reach on the server.
-- Schedules: `15m`, `2h`, `1d` or `daily@07:30`. You add them, or a bot adds them with its `schedule_task` tool.
+- Schedules: `15m`, `2h`, `1d`, `daily@07:30`, `mon@09:00`, `mon,wed,fri@18:00`, or `once@2026-12-10 18:00`, in the server's local time. A `once@` schedule runs one time and is then removed. You add them, or a bot adds them with its `schedule_task` tool.
 - Notifications when a bot asks for approval or finishes while no page is open: Web Push (`valmiki[push]`, needs HTTPS), or [ntfy](https://ntfy.sh).
 - An installable PWA, plus an Android and iOS shell in `mobile/`.
 

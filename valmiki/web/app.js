@@ -450,7 +450,7 @@ function newSheet() {
 
 async function schedSheet(bot) {
   const ss = await api('/schedules' + (bot ? `?bot=${bot}` : '')), name = id => botOf(id)?.name || id;
-  const prompt = h('input', { placeholder: 'e.g. summarise new GitHub issues' }), every = h('input', { placeholder: '15m, 2h, 1d or daily@07:30' });
+  const prompt = h('input', { placeholder: 'e.g. summarise new GitHub issues' }), every = h('input', { placeholder: '2h, daily@07:30, mon,fri@09:00 or once@2026-12-24 09:00' });
   sheet(h('h2', { textContent: bot ? `Schedules · ${name(bot)}` : 'Schedules' }),
     h('ul', { className: 'sheet-list' }, ss.length ? ss.map(s => h('li', { onclick: () => { close(); openThread(s.thread); } },
       h('span', { className: 'grow' }, h('b', { textContent: `${bot ? '' : (botOf(s.bot)?.emoji || '') + ' ' + name(s.bot) + ' · '}${s.every}` }), h('br'), h('small', { textContent: s.prompt })),

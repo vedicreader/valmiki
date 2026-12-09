@@ -1247,7 +1247,7 @@ wheels = [
 
 [[package]]
 name = "fossick"
-version = "0.1.30"
+version = "0.1.31"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "certifi" },
@@ -1263,9 +1263,9 @@ dependencies = [
     { name = "scrapling", extra = ["fetchers"] },
     { name = "yt-dlp" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/03/a5/59455e520a7174c066743b6679f79844c54e837193d1e923058c366de8b8/fossick-0.1.30.tar.gz", hash = "sha256:054cb0b52845f6ac84b4e80b16568b206b79891934cc9128c01dae47662fa0f7", size = 110646, upload-time = "2026-11-18T05:03:27.58Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/23/da/6055dfe9f4f9d79ce4abac50ad57596b30bf6f0b9cd24ea9a48815e7659a/fossick-0.1.31.tar.gz", hash = "sha256:48898d4462eb25209ac3d9e4614f6b95d5d140ca907a2736eecfd6f538a7f2cb", size = 111122, upload-time = "2026-12-09T22:55:10.807Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5a/b2/74375f34614c48bdeacd7f38c0f5bfa4246faf6c5b6e258be9028b492d0a/fossick-0.1.30-py3-none-any.whl", hash = "sha256:17486cc21736a4bddcedc0d3928ff24788cbd6ea861e9130d148fef1a30d323f", size = 110740, upload-time = "2026-11-18T05:03:25.903Z" },
+    { url = "https://files.pythonhosted.org/packages/5c/f5/e1488e8f76b62b2cac0b51c772cd8774ac4afbc67e56b995eb4661417339/fossick-0.1.31-py3-none-any.whl", hash = "sha256:536e10deba8c13951d6bcb7938b76e13e18d418d01d210a9819e73d17225ce25", size = 111192, upload-time = "2026-12-09T22:55:09.15Z" },
 ]
 
 [[package]]

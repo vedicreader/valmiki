@@ -21,21 +21,36 @@ ROOM = ''   #: the `bot` of a room thread; its bots are in `members`
 def uid(pre=''): return pre + uuid.uuid4().hex[:10]
 
 UNITS = dict(m=60, h=3600, d=86400)
+DAYS = ('mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun')
+SPECS = '15m, 2h, 1d, daily@07:30, mon@09:00, mon,wed,fri@18:00 or once@2026-12-10 18:00'
+
+def is_once(every): return str(every).strip().lower().startswith('once@')
 
 def parse_every(s):
-    "`'15m'`, `'2h'`, `'1d'` as seconds, or `'daily@07:30'` as `(h, m)`; raises ValueError otherwise."
+    "`'15m'`, `'2h'`, `'1d'` as seconds; `'daily@07:30'` or `'mon,fri@18:00'` as `(h, m, weekdays)`, Monday 0; `'once@2026-12-10 18:00'` as a float epoch; raises ValueError otherwise."
     s = str(s).strip().lower()
     if m := re.fullmatch(r'(\d+)\s*([mhd])', s): return max(60, int(m[1]) * UNITS[m[2]])
-    if m := re.fullmatch(r'daily@(\d{1,2}):(\d{2})', s): return int(m[1]), int(m[2])
-    raise ValueError(f'every must look like 15m, 2h, 1d or daily@07:30, not {s!r}')
+    if m := re.fullmatch(r'once@(\d{4}-\d{2}-\d{2})[ t](\d{1,2}:\d{2})', s):
+        try: t = time.strptime(f'{m[1]} {m[2]}', '%Y-%m-%d %H:%M')
+        except ValueError: raise ValueError(f'every must look like {SPECS}, not {s!r}') from None
+        return time.mktime(t[:8] + (-1,))
+    if (m := re.fullmatch(r'([a-z, ]+)@(\d{1,2}):(\d{2})', s)) and int(m[2]) < 24 and int(m[3]) < 60:
+        names = [d.strip() for d in m[1].split(',')]
+        if names == ['daily']: return int(m[2]), int(m[3]), tuple(range(7))
+        if set(names) <= set(DAYS): return int(m[2]), int(m[3]), tuple(sorted({DAYS.index(d) for d in names}))
+    raise ValueError(f'every must look like {SPECS}, not {s!r}')
 
 def next_at(every, now=None):
-    "The next run time after `now` for an `every` spec."
+    "The next run time after `now` for an `every` spec, in the server's local time."
     now, p = now or time.time(), parse_every(every)
+    if isinstance(p, float):
+        if p <= now: raise ValueError(f'{every} is in the past; it is now {time.strftime("%Y-%m-%d %H:%M", time.localtime(now))}')
+        return p
     if isinstance(p, int): return now + p
     t = time.localtime(now)
-    at = time.mktime((t.tm_year, t.tm_mon, t.tm_mday, p[0], p[1], 0, 0, 0, -1))
-    return at if at > now else at + 86400
+    for d in range(8):
+        at = time.mktime((t.tm_year, t.tm_mon, t.tm_mday + d, p[0], p[1], 0, 0, 0, -1))
+        if at > now and time.localtime(at).tm_wday in p[2]: return at
 
 def _row(c, r): return {k[0]: v for k, v in zip(c.description, r)}
 
@@ -148,5 +163,8 @@ class Store:
         return self.one('select * from schedules where id=?', id)
 
     def due(self, now=None): return self.q('select * from schedules where on_=1 and next<=?', now or time.time())
-    def bump(self, id, every): self.q('update schedules set next=? where id=?', next_at(every), id)
+    def bump(self, id, every):
+        "Move a schedule to its next run, or delete it when it runs once."
+        if is_once(every): self.del_schedule(id)
+        else: self.q('update schedules set next=? where id=?', next_at(every), id)
     def del_schedule(self, id): self.q('delete from schedules where id=?', id)

@@ -1,7 +1,7 @@
 "Live agents per chat, their turns, rooms of several bots, and one event bus for every page."
 import asyncio, base64, re, threading
 from collections import OrderedDict
-from .store import parse_every
+from .store import next_at
 
 __all__ = ['Bus', 'Hub', 'mk_bot_agent', 'bot_tools', 'Persist', 'decode_image', 'mentions', 'room_prompt', 'route_prompt']
 
@@ -40,10 +40,10 @@ def mk_bot_agent(bot, session, cfg):
 def bot_tools(store, agent, bot, thread):
     "Tools that let a bot schedule its own work in this chat."
     def schedule_task(prompt: str, # the instruction to run each time, written to yourself
-                      every: str,  # 15m, 2h, 1d, or daily@07:30 in the server's local time
+                      every: str,  # 15m, 2h, 1d, daily@07:30, mon@09:00, mon,wed,fri@18:00, or once@2026-12-10 18:00 for a one-time reminder; the server's local time
                       ) -> str:
-        "Run `prompt` in this chat on a schedule, as a new turn each time. Returns the schedule id."
-        try: parse_every(every)
+        "Run `prompt` in this chat on a schedule, as a new turn each time; a `once@` schedule runs one time and is then removed. Returns the schedule id."
+        try: next_at(every)
         except ValueError as e: return str(e)
         if not agent.approvals.request('schedule_task', {'prompt': prompt, 'every': every}, force=True): return 'refused'
         return f"scheduled {store.add_schedule(bot['id'], thread, prompt, every)['id']}"
