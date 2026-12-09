@@ -552,7 +552,7 @@ wheels = [
 
 [[package]]
 name = "fossick"
-version = "0.1.31"
+version = "0.1.32"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "certifi" },
@@ -568,9 +568,9 @@ dependencies = [
     { name = "scrapling", extra = ["fetchers"] },
     { name = "yt-dlp" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/23/da/6055dfe9f4f9d79ce4abac50ad57596b30bf6f0b9cd24ea9a48815e7659a/fossick-0.1.31.tar.gz", hash = "sha256:48898d4462eb25209ac3d9e4614f6b95d5d140ca907a2736eecfd6f538a7f2cb", size = 111122, upload-time = "2026-12-09T22:55:10.807Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/9a/a7/c5b27780ce9b0f5b0888697fd4aa480bf015c826c0a11dfd869e2fed71a1/fossick-0.1.32.tar.gz", hash = "sha256:2226b07fae907c34450d93e9349030a25ebc9af432fef3bd59453a9e3c02a270", size = 111240, upload-time = "2026-12-09T23:44:32.794Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5c/f5/e1488e8f76b62b2cac0b51c772cd8774ac4afbc67e56b995eb4661417339/fossick-0.1.31-py3-none-any.whl", hash = "sha256:536e10deba8c13951d6bcb7938b76e13e18d418d01d210a9819e73d17225ce25", size = 111192, upload-time = "2026-12-09T22:55:09.15Z" },
+    { url = "https://files.pythonhosted.org/packages/ad/c5/c2bb0843395c76f7b82f265ac9e1b59cb12ff5ea2c507030a53619ba7e00/fossick-0.1.32-py3-none-any.whl", hash = "sha256:545369d3c2ba2bf253662c651b9c6a0ca0d52dd19d2334bbaf8c42246f1534ba", size = 111335, upload-time = "2026-12-09T23:44:31.556Z" },
 ]
 
 [[package]]
@@ -1639,7 +1639,7 @@ wheels = [
 
 [[package]]
 name = "ramabana"
-version = "0.2.122"
+version = "0.2.123"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "exhash" },
@@ -1653,9 +1653,9 @@ dependencies = [
     { name = "shalya" },
     { name = "uraiyadal" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/0d/e1/83384de95c1aef1b60851cc1f927adba77c62b53c896d41b5b713ce87526/ramabana-0.2.122.tar.gz", hash = "sha256:1b7bafc0de59938f7a1bfcfcf4d46f1ebbada0e7ce9649a146dbeb1b3a0377c6", size = 423949, upload-time = "2026-12-09T03:33:06.916Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/9f/12/37bf6155a3bfaeb6b8a229710437a0e8045f4422bc35b01fe85899db4b2f/ramabana-0.2.123.tar.gz", hash = "sha256:477fc3dd884ab1928451cf319521d6c84c32dc4a26f8885c910e64e9401aaab3", size = 424095, upload-time = "2026-12-09T23:45:31.974Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e5/2f/b94e5d9ff5bf4b75c48b7f5cba74c36723fee94665c3d23209f708da8ec1/ramabana-0.2.122-py3-none-any.whl", hash = "sha256:896c04efa96d6af99b0982d52a4cecf00b85a194bec682f686debe85e2909f2b", size = 425815, upload-time = "2026-12-09T03:33:05.383Z" },
+    { url = "https://files.pythonhosted.org/packages/4f/7d/d326eb8e92c2732a0cb81243c8d7688cbf43b176e649e323ecd121ffdf61/ramabana-0.2.123-py3-none-any.whl", hash = "sha256:72348b08fae87e120824354a535aad978e053991a5a57e5e90e96bd3013a989b", size = 425963, upload-time = "2026-12-09T23:45:30.37Z" },
 ]
 
 [package.optional-dependencies]
@@ -2123,11 +2123,15 @@ wheels = [
 [[package]]
 name = "valmiki"
 version = "0.1.0"
-source = { git = "https://github.com/vedicreader/valmiki?rev=53550494bd0a2d6224ed29585417ed9022e0b4c7#53550494bd0a2d6224ed29585417ed9022e0b4c7" }
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "ramabana" },
     { name = "starlette" },
     { name = "uvicorn" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/d1/33/3f001bd1601cb0241a6dd14d2628d17d60f93f19d7ae2a3cb6d5d82d563e/valmiki-0.1.0.tar.gz", hash = "sha256:78c165d2d35dcf2fd1015be35b4af33c434379c0c666f0366c3a999af673f5fb", size = 355496, upload-time = "2026-12-09T23:51:50.384Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/8b/a6/18e8e63111decd4aad7ed2b2bc0b5763f41d05c0b38e6ad63b2c85f99a1d/valmiki-0.1.0-py3-none-any.whl", hash = "sha256:326f5bf2e6b049a161a598ec2d244a216fcadf134276622e6f56885d7ccd9181", size = 47591, upload-time = "2026-12-09T23:51:48.778Z" },
 ]
 
 [package.optional-dependencies]
@@ -2146,7 +2150,7 @@ dependencies = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "valmiki", extras = ["all"], git = "https://github.com/vedicreader/valmiki?rev=53550494bd0a2d6224ed29585417ed9022e0b4c7" }]
+requires-dist = [{ name = "valmiki", extras = ["all"], specifier = "==0.1.0" }]
 
 [[package]]
 name = "varga"
