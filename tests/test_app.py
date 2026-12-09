@@ -33,14 +33,14 @@ def test_pairing_gates_the_api(env):
     assert c.get('/api/bots').status_code == 401 and c.get('/').status_code == 200
     assert c.post('/api/pair', json={'token': 'nope'}).status_code == 401
     assert c.post('/api/pair', json={'token': app.state.token}).status_code == 200
-    assert [b['name'] for b in c.get('/api/bots').json()] == ['Valmiki', 'Coder', 'Scout', 'Scribe', 'Planner'], 'the cookie pairs the device and the starter team is seeded'
-    assert [(r['title'], len(r['members'])) for r in c.get('/api/rooms').json()] == [('Team', 5)]
+    assert [b['name'] for b in c.get('/api/bots').json()] == ['Valmiki'], 'the cookie pairs the device and one assistant is seeded'
+    assert c.get('/api/rooms').json() == [], 'no room of roles: the assistant starts its own helpers'
 
 def test_a_turn_asks_on_the_page_and_schedules_its_own_work(env):
     app, c, bes = env
     hub, st = app.state.hub, app.state.store
     c.post('/api/pair', json={'token': app.state.token})
-    th = c.post('/api/bots/planner/threads').json()['id']
+    th = c.post('/api/bots/valmiki/threads').json()['id']
     a = hub.agent(th)
     bes[th].tools, bes[th].steps = a.tools, [Step(tool=('schedule_task', {'prompt': 'summarise my inbox', 'every': 'daily@07:30'})), Step('Done, every morning.')]
     assert c.post(f'/api/threads/{th}/send', json={'text': 'check my mail each morning'}).json() == {'state': 'started'}
@@ -85,6 +85,7 @@ def test_mentions_name_bots_by_id_name_or_all():
 def test_a_room_hands_work_from_bot_to_bot_and_each_reads_the_others(env):
     app, c, bes = env
     st, hub = app.state.store, app.state.hub
+    for b in ('Scout', 'Scribe'): st.add_bot(b)
     room = st.add_room('Desk', ['scout', 'scribe'])['id']
     for b, text in (('scout', 'Hampi is in Karnataka. @Scribe write this up.'), ('scribe', 'Written to hampi.md.')):
         hub.agent(room, b); bes[f'{room}~{b}'].steps = [Step(text)]

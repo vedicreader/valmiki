@@ -10,17 +10,12 @@ Run the server at home or on a VM. Reach it from your phone over a VPN.
 
 ## What you get
 
-- A starter team on first run, and a **Team** room they share:
-
-  | bot | job | approvals |
-  |---|---|---|
-  | 🪶 Valmiki | lead; answers or hands work on | ask |
-  | 🧑‍💻 Coder | writes and runs code in its folder | edits |
-  | 🔎 Scout | researches the web, cites links | ask |
-  | ✍️ Scribe | writes and edits, saves markdown | edits |
-  | 🗓️ Planner | reminders and routines with `schedule_task` | ask |
-
-- Rooms: several bots in one chat. `@Name` picks who answers, and `@all` asks everyone. With no mention, the lead's cheap classifier picks a bot. When a bot writes `@Name`, it hands work to that bot, at most 3 times per message. Each bot reads what the others said since it last spoke.
+- One assistant, Valmiki, on first run. The page opens straight into its latest chat.
+  - Valmiki decides what a task needs. You never pick a bot or a role.
+  - It writes and runs code in its folder, researches the web with links, saves long writing as markdown, and schedules work with `schedule_task`.
+  - For a task with separate parts, it starts ramabana sub-agents and writes each one a role and a brief.
+  - Its approval mode is `edits`: file edits in its folder run, and shell commands ask first.
+- Rooms, when you add bots of your own: several bots in one chat. `@Name` picks who answers, and `@all` asks everyone. With no mention, the lead's cheap classifier picks a bot. When a bot writes `@Name`, it hands work to that bot, at most 3 times per message. Each bot reads what the others said since it last spoke.
 - A roster of bots. Each bot has its own persona, model, folder, voice and approval mode.
 - Many chats per bot. Each chat is one ramabana session, resumed after a restart.
 - Live replies. Text, tool calls and sub-agent calls stream over one SSE connection.
@@ -57,7 +52,7 @@ Ramabana needs one model provider on the server: a Claude Code login, a Codex lo
 | `valmiki serve [--host H] [--port 8799]` | run the server |
 | `valmiki pair [--reset]` | print the pairing links, or make a new token |
 | `valmiki bot` | list bots |
-| `valmiki bot --starter` | add the starter team and the Team room to an existing install |
+| `valmiki bot --starter` | add the Valmiki assistant when no bot has that name |
 | `valmiki bot --add NAME --model sonnet --root ~/code/app --approve edits` | add a bot |
 
 | env | meaning |
@@ -126,7 +121,7 @@ phone (PWA / Capacitor) ──HTTP + one SSE stream──▶ valmiki (Starlette)
 
 - `valmiki/store.py`: SQLite tables (bots, chats and rooms, messages, schedules, push subscriptions) and schedule specs.
 - `valmiki/hub.py`: one agent per bot per chat, turns in worker threads, room routing and handoffs, the event bus, chat rows from events, and the bots' schedule tools.
-- `valmiki/seeds.py`: the starter team.
+- `valmiki/seeds.py`: the assistant a first run adds.
 - `valmiki/voice.py`: server text-to-speech and transcription.
 - `valmiki/push.py`: VAPID keys and Web Push.
 - `valmiki/app.py`: the API, pairing, SSE and the page.

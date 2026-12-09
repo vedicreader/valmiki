@@ -196,7 +196,7 @@ def mk_routes(store, hub, token, push_key=None):
             R('/api/models', models), R('/api/events', events), Mount('/', StaticFiles(directory=WEB))]
 
 def mk_app(home, mk=None, notify=None, sched=True, push=True):
-    "The app over `home`: store, hub, scheduler, pairing token and Web Push. Seeds the starter team on first run."
+    "The app over `home`: store, hub, scheduler, pairing token and Web Push. Seeds the assistant on first run."
     from .push import vapid_keys, web_push
     store = Store(home)
     if not store.bots(): seed(store)

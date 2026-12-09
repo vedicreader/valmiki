@@ -507,7 +507,7 @@ async function boot() {
   connect();
   api('/voice').then(v => { voiceInfo = v; Voice.server = v.tts; Voice.stt = v.stt; $('#mic').hidden = !Voice.canListen(); $('#call-btn').hidden = !Voice.canListen(); }).catch(() => {});
   const t = new URLSearchParams(location.hash.slice(1)).get('thread');
-  t ? openThread(t).catch(home) : show('home');
+  t ? openThread(t).catch(home) : S.bots.length === 1 && !S.rooms.length ? openBot(S.bots[0].id).catch(home) : show('home');
 }
 
 for (const e of document.querySelectorAll('[data-i]')) e.prepend(ico(e.dataset.i));

@@ -36,9 +36,6 @@ path = "valmiki/__init__.py"
 [tool.hatch.build.targets.wheel]
 packages = ["valmiki"]
 
-[tool.uv.sources]
-ramabana = { path = "../ramabana", editable = true }   # until ramabana 0.2.122 is on PyPI
-
 [dependency-groups]
 dev = ["pytest>=8", "httpx>=0.28", "segno>=1.6"]
 

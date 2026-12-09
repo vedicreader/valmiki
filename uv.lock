@@ -3742,7 +3742,8 @@ wheels = [
 
 [[package]]
 name = "ramabana"
-source = { editable = "../ramabana" }
+version = "0.2.122"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "exhash" },
     { name = "fastcore" },
@@ -3755,6 +3756,10 @@ dependencies = [
     { name = "shalya" },
     { name = "uraiyadal" },
 ]
+sdist = { url = "https://files.pythonhosted.org/packages/0d/e1/83384de95c1aef1b60851cc1f927adba77c62b53c896d41b5b713ce87526/ramabana-0.2.122.tar.gz", hash = "sha256:1b7bafc0de59938f7a1bfcfcf4d46f1ebbada0e7ce9649a146dbeb1b3a0377c6", size = 423949, upload-time = "2026-12-09T03:33:06.916Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e5/2f/b94e5d9ff5bf4b75c48b7f5cba74c36723fee94665c3d23209f708da8ec1/ramabana-0.2.122-py3-none-any.whl", hash = "sha256:896c04efa96d6af99b0982d52a4cecf00b85a194bec682f686debe85e2909f2b", size = 425815, upload-time = "2026-12-09T03:33:05.383Z" },
+]
 
 [package.optional-dependencies]
 search = [
@@ -3764,71 +3769,6 @@ search = [
     { name = "rgapi" },
     { name = "vishalakshi" },
 ]
-
-[package.metadata]
-requires-dist = [
-    { name = "abhyasa", extras = ["tick"], marker = "extra == 'abhyasa'", specifier = ">=0.0.10" },
-    { name = "dhrona", marker = "extra == 'all'", specifier = ">=0.1.24" },
-    { name = "dhrona", marker = "extra == 'dev'", specifier = ">=0.1.24" },
-    { name = "dhrona", marker = "extra == 'dhrona'", specifier = ">=0.1.24" },
-    { name = "exhash", specifier = ">=0.4.11" },
-    { name = "fastcore", specifier = ">=2.2.19" },
-    { name = "fastpylight", marker = "extra == 'all'", specifier = ">=0.1.18" },
-    { name = "fastpylight", marker = "extra == 'cli'", specifier = ">=0.1.18" },
-    { name = "fastpylight", marker = "extra == 'dev'", specifier = ">=0.1.18" },
-    { name = "fastspec", specifier = ">=0.2.4" },
-    { name = "fossick", marker = "extra == 'all'", specifier = ">=0.1.22" },
-    { name = "fossick", marker = "extra == 'cli'", specifier = ">=0.1.22" },
-    { name = "fossick", marker = "extra == 'dev'", specifier = ">=0.1.22" },
-    { name = "fossick", marker = "extra == 'search'", specifier = ">=0.1.22" },
-    { name = "gheasy", specifier = ">=0.0.19" },
-    { name = "koshas", marker = "extra == 'all'", specifier = ">=0.1.18" },
-    { name = "koshas", marker = "extra == 'cli'", specifier = ">=0.1.18" },
-    { name = "koshas", marker = "extra == 'dev'", specifier = ">=0.1.18" },
-    { name = "koshas", marker = "extra == 'search'", specifier = ">=0.1.18" },
-    { name = "litesearch", marker = "extra == 'all'", specifier = ">=0.1.65" },
-    { name = "litesearch", marker = "extra == 'cli'", specifier = ">=0.1.65" },
-    { name = "litesearch", marker = "extra == 'dev'", specifier = ">=0.1.65" },
-    { name = "litesearch", marker = "extra == 'search'", specifier = ">=0.1.65" },
-    { name = "mcp", marker = "extra == 'all'", specifier = ">=1.29.1" },
-    { name = "mcp", marker = "extra == 'dev'", specifier = ">=1.29.1" },
-    { name = "mcp", marker = "extra == 'serve'", specifier = ">=1.29.1" },
-    { name = "nbdev", marker = "extra == 'dev'", specifier = ">=3.3.25" },
-    { name = "notebook", marker = "extra == 'dev'", specifier = ">=7.6.2" },
-    { name = "pobblebonk", specifier = ">=0.0.5" },
-    { name = "pyghostty", marker = "extra == 'all'", specifier = ">=0.1.3" },
-    { name = "pyghostty", marker = "extra == 'cli'", specifier = ">=0.1.3" },
-    { name = "pyghostty", marker = "extra == 'dev'", specifier = ">=0.1.3" },
-    { name = "pytest", marker = "extra == 'dev'", specifier = ">=9.1.1" },
-    { name = "pytest-xdist", marker = "extra == 'dev'", specifier = ">=3.8.0" },
-    { name = "python-dotenv", specifier = ">=1.0.1" },
-    { name = "pyyaml", specifier = ">=6.0.3" },
-    { name = "rgapi", marker = "extra == 'all'", specifier = ">=0.1.23" },
-    { name = "rgapi", marker = "extra == 'cli'", specifier = ">=0.1.23" },
-    { name = "rgapi", marker = "extra == 'dev'", specifier = ">=0.1.23" },
-    { name = "rgapi", marker = "extra == 'search'", specifier = ">=0.1.23" },
-    { name = "rich", marker = "extra == 'all'", specifier = ">=15.0.0" },
-    { name = "rich", marker = "extra == 'cli'", specifier = ">=15.0.0" },
-    { name = "rich", marker = "extra == 'dev'", specifier = ">=15.0.0" },
-    { name = "rishi", extras = ["all"], marker = "extra == 'dev'", specifier = ">=0.1.70" },
-    { name = "rishi", extras = ["claude"], specifier = ">=0.1.71" },
-    { name = "shalya", specifier = ">=0.1.34" },
-    { name = "shalya", extras = ["tmux"], marker = "extra == 'all'", specifier = ">=0.1.34" },
-    { name = "shalya", extras = ["tmux"], marker = "extra == 'cli'", specifier = ">=0.1.34" },
-    { name = "shalya", extras = ["tmux"], marker = "extra == 'dev'", specifier = ">=0.1.34" },
-    { name = "teleprint", marker = "extra == 'all'", specifier = ">=0.1.4,<0.1.5" },
-    { name = "teleprint", marker = "extra == 'cli'", specifier = ">=0.1.4,<0.1.5" },
-    { name = "teleprint", marker = "extra == 'dev'", specifier = ">=0.1.4,<0.1.5" },
-    { name = "uraiyadal", specifier = ">=0.0.22" },
-    { name = "vishalakshi", marker = "extra == 'all'", specifier = ">=0.1.41" },
-    { name = "vishalakshi", marker = "extra == 'cli'", specifier = ">=0.1.41" },
-    { name = "vishalakshi", marker = "extra == 'dev'", specifier = ">=0.1.41" },
-    { name = "vishalakshi", marker = "extra == 'search'", specifier = ">=0.1.41" },
-]
-provides-extras = ["abhyasa", "all", "cli", "dev", "dhrona", "search", "serve"]
-
-[package.metadata.requires-dev]
-dev = [{ name = "ramabana", extras = ["dev"] }]
 
 [[package]]
 name = "readability-lxml"
@@ -4589,9 +4529,9 @@ dev = [
 requires-dist = [
     { name = "pywebpush", marker = "extra == 'all'", specifier = ">=2.0" },
     { name = "pywebpush", marker = "extra == 'push'", specifier = ">=2.0" },
-    { name = "ramabana", editable = "../ramabana" },
-    { name = "ramabana", extras = ["search"], marker = "extra == 'all'", editable = "../ramabana" },
-    { name = "ramabana", extras = ["search"], marker = "extra == 'search'", editable = "../ramabana" },
+    { name = "ramabana", specifier = ">=0.2.122" },
+    { name = "ramabana", extras = ["search"], marker = "extra == 'all'" },
+    { name = "ramabana", extras = ["search"], marker = "extra == 'search'" },
     { name = "segno", marker = "extra == 'all'", specifier = ">=1.6" },
     { name = "segno", marker = "extra == 'qr'", specifier = ">=1.6" },
     { name = "starlette", specifier = ">=0.46" },

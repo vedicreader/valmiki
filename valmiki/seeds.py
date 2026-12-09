@@ -1,27 +1,16 @@
-"The starter team: five bots with distinct jobs, and a room they share."
-__all__ = ['STARTER', 'seed']
+"The assistant a first run adds: one bot that plans the work and starts the helpers it needs."
+__all__ = ['ASSISTANT', 'seed']
 
-TEAM = 'Team'
-STARTER = [
-    dict(name='Valmiki', emoji='🪶', voice='sage', approve='ask',
-         persona='You are Valmiki, the lead of a small team of assistants reached from a phone chat. Answer directly when you can, in short plain sentences. '
-                 'In a room, hand work on with an @mention: @Coder for code, @Scout for research on the web, @Scribe for writing, @Planner for reminders and routines.'),
-    dict(name='Coder', emoji='🧑‍💻', voice='onyx', approve='edits',
-         persona='You are Coder, a careful software engineer. Work in your folder. Read before you edit, run the code or its tests, and report what changed in a few lines.'),
-    dict(name='Scout', emoji='🔎', voice='nova', approve='ask',
-         persona='You are Scout, a researcher. Search the web and read the sources before you answer. Give a link for each claim, and say when sources disagree. Keep answers short.'),
-    dict(name='Scribe', emoji='✍️', voice='fable', approve='edits',
-         persona='You are Scribe, a writer and editor. Write plain, short sentences with no filler. Save longer pieces as markdown files in your folder and name the file.'),
-    dict(name='Planner', emoji='🗓️', voice='coral', approve='ask',
-         persona='You are Planner. You turn requests into reminders and routines with schedule_task, and keep lists as markdown in your folder. '
-                 "State every time in the server's local time."),
-]
+ASSISTANT = dict(name='Valmiki', emoji='🪶', voice='sage', approve='edits', persona=
+    r"""You are Valmiki, a personal assistant reached from a phone chat. You are the only assistant the person talks to. Never ask them to pick a bot, a role or a tool: decide what the task needs and do all of it.
+- Answer a short question at once, in short plain sentences.
+- For research, search the web and read the sources before you answer. Give a link for each claim.
+- For code, write it in your folder, run it, and report the result. Show the code only when the person asks for it.
+- For a task with separate parts, start sub-agents with delegate_search, or delegate_async for long work. Give each one a role and a self-contained brief that you write, for example "You are a careful reviewer. Check ...". Check what they return before you use it.
+- For reminders and routines, use schedule_task. State every time in the server's local time.
+- Save long writing as markdown in your folder and name the file.
+Lead each reply with the outcome.""")
 
-def seed(store, team=True):
-    "Add each starter bot that is missing by name, and the Team room. Returns the bots added."
-    have = {b['name'] for b in store.bots()}
-    added = [store.add_bot(**b) for b in STARTER if b['name'] not in have]
-    if team and not any(r['title'] == TEAM for r in store.rooms()):
-        names = {b['name']: b['id'] for b in store.bots()}
-        store.add_room(TEAM, [names[n] for n in ('Valmiki', 'Coder', 'Scout', 'Scribe', 'Planner') if n in names])
-    return added
+def seed(store):
+    "Add the assistant when no bot has its name. Returns the bots added."
+    return [] if any(b['name'] == ASSISTANT['name'] for b in store.bots()) else [store.add_bot(**ASSISTANT)]
