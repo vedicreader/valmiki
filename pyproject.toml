@@ -7,7 +7,7 @@ requires-python = ">=3.12"
 license = { text = "Apache-2.0" }
 readme = "README.md"
 dependencies = [
-    "ramabana>=0.2.122",   # 0.2.122 sends approval asks as CUSTOM ask events in the AG-UI stream
+    "ramabana>=0.2.123",   # 0.2.123 sends a background helper's tool calls in the AG-UI stream
     "starlette>=0.46",
     "uvicorn>=0.34",
 ]
