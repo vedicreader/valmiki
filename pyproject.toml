@@ -36,6 +36,9 @@ path = "valmiki/__init__.py"
 [tool.hatch.build.targets.wheel]
 packages = ["valmiki"]
 
+[tool.hatch.build.targets.sdist]
+include = ["/valmiki", "/tests", "/README.md", "/pyproject.toml", "/uv.lock"]   # mac/ and mobile/ hold app builds, not the Python package
+
 [dependency-groups]
 dev = ["pytest>=8", "httpx>=0.28", "segno>=1.6"]
 
