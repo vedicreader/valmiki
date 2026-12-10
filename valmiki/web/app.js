@@ -53,6 +53,13 @@ function md(src) {
       const code = []; while (++i < lines.length && !lines[i].startsWith('```')) code.push(lines[i]);
       out.push(`<pre><code>${esc(code.join('\n'))}</code></pre>`); continue;
     }
+    if (l.includes('|') && /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(lines[i + 1] || '')) {
+      flushP(); flushL();
+      const cells = r => r.trim().replace(/^\||\|$/g, '').split('|').map(c => inline(c.trim())), rows = [];
+      const head = cells(l); i++;
+      while (i + 1 < lines.length && lines[i + 1].includes('|')) rows.push(cells(lines[++i]));
+      out.push(`<div class="tbl"><table><thead><tr>${head.map(c => `<th>${c}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`); continue;
+    }
     const hd = l.match(/^(#{1,3})\s+(.*)/), li = l.match(/^\s*([-*]|\d+[.)])\s+(.*)/);
     if (hd) { flushP(); flushL(); out.push(`<h${hd[1].length}>${inline(hd[2])}</h${hd[1].length}>`); }
     else if (li) { flushP(); const t = /\d/.test(li[1]) ? 'ol' : 'ul'; if (!list || list.t !== t) { flushL(); list = { t, items: [] }; } list.items.push(li[2]); }
@@ -70,6 +77,7 @@ wide.onchange = () => $('#app').dataset.screen && show($('#app').dataset.screen)
 // Highlight the open bot or room in the list (visible beside the chat on wide screens).
 function mark() { const k = S.thread && (S.room ? S.thread.id : S.bot?.id); for (const li of $('#bots').children) li.classList.toggle('cur', !!k && li.dataset.k === k); }
 const ago = t => { const s = Date.now() / 1000 - t; return s < 60 ? 'now' : s < 3600 ? `${s / 60 | 0}m` : s < 86400 ? `${s / 3600 | 0}h` : `${s / 86400 | 0}d`; };
+const SUGGEST = ['What can you help me with?', 'Plan my week', 'Explain something simply', 'Write and run a quick script'];
 const botOf = id => S.bots.find(b => b.id === id);
 const hue = id => [...(id || '')].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 7);
 const av = (b, busy, cls = '') => h('span', { className: `av ${cls}${busy ? ' busy' : ''}`, textContent: b?.emoji || '🤖', style: `--h:${hue(b?.id)}` });
@@ -112,7 +120,8 @@ async function openThread(id) {
   $('#chips').hidden = !S.room;
   $('#msgs').replaceChildren(...t.msgs.map(row));
   if (!t.msgs.length) $('#msgs').append(h('div', { className: 'empty' }, S.room ? h('span', { className: 'av-stack big' }, S.room.slice(0, 3).map(b => av(b, false, 'mini'))) : av(S.bot, false, 'big'),
-    h('b', { textContent: S.room ? t.title : S.bot.name }), h('span', { textContent: S.room ? 'Talk to the room. @mention a bot to pick who answers.' : firstLine(S.bot.persona) || `Say hello to ${S.bot.name}.` })));
+    h('b', { textContent: S.room ? t.title : S.bot.name }), h('span', { textContent: S.room ? 'Talk to the room. @mention a bot to pick who answers.' : firstLine(S.bot.persona) || `Say hello to ${S.bot.name}.` }),
+    h('div', { className: 'suggest' }, SUGGEST.map(s => h('button', { type: 'button', className: 'sug', textContent: s, onclick: () => { const i = $('#input'); i.value = s; i.focus(); grow(); } })))));
   for (const a of t.waiting) if (!S.asks[a.id]) $('#msgs').append(askCard({ ...a, event: 'raised' }));
   setBusy(t.busy);
   show('chat'); scroll(true);
