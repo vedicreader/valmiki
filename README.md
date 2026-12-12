@@ -20,8 +20,8 @@ Run the server at home or on a VM. Reach it from your phone over a VPN.
 - Many chats per bot. Each chat is one ramabana session, resumed after a restart.
 - Live replies. Text, tool calls and sub-agent calls stream over one SSE connection.
 - Approval cards in the chat: **Allow**, **Allow all this chat**, **Deny**.
-- Messages sent during a turn steer the running turn. One the turn never reads gets a turn of its own right after.
-- Stop a turn from the phone.
+- Messages sent during a turn steer the running turn. One the turn never reads, or one with pictures, gets a turn of its own right after.
+- Stop a turn from the phone. In a room, Stop also stops the bots still queued. A message sent after Stop still gets its turn.
 - Long chats page in: *Show earlier messages* loads 200 more at a time.
 - Export a chat as markdown from the chat menu.
 - Pictures from the camera or gallery go to the model.
@@ -169,7 +169,7 @@ All routes but the page and `/api/pair` need the token: the cookie, `Authorizati
 uv run pytest
 ```
 
-The tests run on ramabana's scripted backend: pairing, a turn with an approval, a bot scheduling its own work, a schedule firing, a room handoff from bot to bot, @mention parsing, a message sent while a turn starts, paused schedules, paging and export, and bad input getting a 4xx. The Web Push test sends to a local endpoint, so it exercises pywebpush's real signing and encryption.
+The tests run on ramabana's scripted backend: pairing, a turn with an approval, a bot scheduling its own work, a schedule firing, a room handoff from bot to bot, @mention parsing, a message sent while a turn starts or after Stop, paused schedules, paging and export, and bad input getting a 4xx. The Web Push test sends to a local endpoint, so it exercises pywebpush's real signing and encryption.
 
 ## Not yet
 

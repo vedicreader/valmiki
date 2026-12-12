@@ -409,8 +409,8 @@ async function chatSheet() {
     acts(btn('Model…', modelSheet), btn('Schedules…', () => schedSheet(S.bot.id)), btn('Export', () => exportChat(S.thread)), btn('Bot settings…', () => botSheet(S.bot)), btn('New chat', async () => { close(); openThread((await post(`/bots/${S.bot.id}/threads`)).id); }, 'primary')));
 }
 
-// Download a chat as markdown.
-function exportChat(t) { h('a', { href: `/api/threads/${t.id}/export`, download: `${(t.title || 'chat').replace(/[^\w -]+/g, '').trim() || 'chat'}.md` }).click(); }
+// Download a chat as markdown; the server names the file after the chat.
+function exportChat(t) { h('a', { href: `/api/threads/${t.id}/export`, download: '' }).click(); }
 
 let models = null;
 async function modelList() {

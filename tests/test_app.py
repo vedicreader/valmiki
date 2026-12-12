@@ -257,3 +257,44 @@ def test_a_busy_room_refuses_a_members_change_without_renaming(env):
     try: assert c.patch(f'/api/threads/{room}', json={'title': 'New', 'members': ['scout']}).status_code == 409
     finally: hub.runs.pop(room)
     assert st.thread(room)['title'] == 'Desk'
+
+def test_a_message_sent_after_stop_while_the_turn_winds_down_is_answered(env):
+    "Stop drops what the stopped turn never read, not what the user sends after it."
+    app, c, bes = env
+    st, hub = app.state.store, app.state.hub
+    th = st.add_thread('valmiki')['id']
+    hub.agent(th); bes[th].steps = [Step('Slow.', pause=.3), Step('Next.')]
+    hub.send(th, 'one'); until(lambda: hub.cur.get(th) is not None); hub.cancel(th)
+    assert hub.busy(th) and hub.send(th, 'two') == 'steered'
+    until(lambda: not hub.busy(th) and st.msgs(th)[-1]['role'] == 'bot')
+    assert [m['text'] for m in st.msgs(th) if m['role'] == 'user'] == ['one', 'two'] and st.msgs(th)[-1]['text'].endswith('Next.'), 'the message sent after Stop got its own turn'
+
+def test_a_picture_sent_during_a_turn_waits_for_the_next_turn(env):
+    "Steering carries only text, so a message with pictures runs next instead of losing them."
+    app, c, bes = env
+    st, hub = app.state.store, app.state.hub
+    th = st.add_thread('valmiki')['id']
+    hub.agent(th); bes[th].steps = [Step('Slow.', pause=.3), Step('Seen.')]
+    hub.send(th, 'one')
+    until(lambda: hub.cur.get(th) is not None)
+    assert hub.send(th, 'look', [b'png']) == 'steered' and hub.pending[th] == [('look', [b'png'])]
+
+def test_stopping_a_room_stops_the_bots_still_queued(env):
+    app, c, bes = env
+    st, hub = app.state.store, app.state.hub
+    for b in ('Scout', 'Scribe'): st.add_bot(b)
+    room = st.add_room('Desk', ['scout', 'scribe'])['id']
+    for b in ('scout', 'scribe'): hub.agent(room, b); bes[f'{room}~{b}'].steps = [Step(f'{b} here.', pause=.3)]
+    hub.send(room, '@scout @scribe hi')
+    until(lambda: hub.cur.get(room) is not None); hub.cancel(room)
+    until(lambda: not hub.busy(room))
+    assert 'scribe' not in [m['meta'].get('bot') for m in st.msgs(room)]
+
+def test_no_earlier_button_when_only_empty_rows_are_older(env):
+    app, c, _ = env
+    st = app.state.store
+    c.post('/api/pair', json={'token': app.state.token})
+    th = st.add_thread('valmiki', 'Trip: Hampi/Goa')['id']
+    st.add_msg(th, 'bot', ''); st.add_msg(th, 'user', 'hi')
+    assert not c.get(f'/api/threads/{th}').json()['more']
+    assert 'Trip_ Hampi_Goa.md' in c.get(f'/api/threads/{th}/export').headers['content-disposition']

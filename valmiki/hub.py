@@ -173,8 +173,9 @@ class Hub:
         self.pub(thread, type='USER_MESSAGE', id=mid, text=text)
         if th['title'] == 'New chat': self.store.set_thread(thread, title=' '.join(text.split())[:60] or 'New chat'); self.pub(thread, type='THREAD')
         with self.lock:
-            if thread in self.runs:   # steer the turn, or keep it for the next one when no turn listens yet or any more
-                if not ((a := self.cur.get(thread)) is not None and a.steer(text)): self.pending.setdefault(thread, []).append((text, list(images)))
+            if thread in self.runs:   # steer the turn; keep for the next one when it has pictures, was stopped, or no turn listens
+                a = self.cur.get(thread)
+                if images or thread in self.stopped or a is None or not a.steer(text): self.pending.setdefault(thread, []).append((text, list(images)))
                 return 'steered'
             self._start(thread, text, images, to)
         return 'started'
@@ -188,9 +189,9 @@ class Hub:
         w.start()
 
     def _unread(self, thread, a):
-        "Messages sent during the turn that no turn read, taken once; none after the user stopped the turn."
-        left = self.pending.pop(thread, []) + [(t, []) for t in (a.leftovers() if a is not None else [])]
-        return [] if thread in self.stopped else left
+        "Messages no turn read, taken once; what a stopped turn was steered is dropped, what came after Stop is kept."
+        left = [] if thread in self.stopped or a is None else [(t, []) for t in a.leftovers()]
+        return self.pending.pop(thread, []) + left
 
     def _work(self, work, thread, text, images, to):
         "Run `work`, then the messages it never read as a next turn, else mark the chat idle and notify."
@@ -212,7 +213,9 @@ class Hub:
     def _run(self, thread, bot, prompt, images):
         "One turn of one bot. Returns `(last text, error)`."
         a = self.agent(thread, bot)
-        with self.lock: self.cur[thread] = a
+        with self.lock:
+            if thread in self.stopped: return '', ''
+            self.cur[thread] = a
         keep, err, tag = Persist(self.store, thread, bot or ''), '', {'bot': bot} if bot else {}
         if bot: self.pub(thread, type='SPEAKER', bot=bot)
         for e in a.events(a.compose(prompt, image=images or None)):
@@ -220,7 +223,8 @@ class Hub:
             self.pub(thread, **e, **tag)
             if e['type'] == 'CUSTOM' and e.get('name') == 'ask' and e['value']['event'] == 'raised': self._tell(thread, f"asks: {e['value']['summary']}", bot)
             if e['type'] == 'RUN_ERROR': err = e.get('message', '')
-        with self.lock: self.pending.setdefault(thread, []).extend((t, []) for t in a.leftovers())   # a room's next bot uses another agent
+        with self.lock:   # a room's next bot uses another agent
+            if thread not in self.stopped: self.pending.setdefault(thread, []).extend((t, []) for t in a.leftovers())
         return keep.last, err
 
     def route(self, thread, text, bots):
@@ -238,7 +242,7 @@ class Hub:
         queue = [b for b in to or () if b in {x['id'] for x in bots}] or mentions(text, bots) or [self.route(thread, text, bots)]
         last, err, hops = '', '', 0
         title = self.store.thread(thread)['title']
-        while queue:
+        while queue and thread not in self.stopped:
             b = queue.pop(0)
             last, err = self._run(thread, b, room_prompt(title, bots, b, self.store.unseen(thread, b)), images)
             images = []

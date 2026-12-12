@@ -1,5 +1,6 @@
 "The HTTP API, the SSE stream and the PWA, on Starlette."
-import asyncio, contextlib, hmac, json, secrets
+import asyncio, contextlib, hmac, json, re, secrets
+from urllib.parse import quote
 from pathlib import Path
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
@@ -53,6 +54,11 @@ def num(req, k, d=0):
     "Query param `k` as an int, `d` when absent or not a number."
     try: return int(req.query_params.get(k, d))
     except ValueError: return d
+
+def md_name(title):
+    "A Content-Disposition naming the download after the chat title: ASCII fallback, UTF-8 in full."
+    ascii_ = re.sub(r'[^\w .-]+', '_', title.encode('ascii', 'replace').decode()).strip(' ._') or 'chat'
+    return f"attachment; filename=\"{ascii_}.md\"; filename*=UTF-8''{quote((title.strip() or 'chat') + '.md', safe='')}"
 
 def thread_row(store, hub, t):
     last = store.last_msg(t['id'])
@@ -137,8 +143,8 @@ def mk_routes(store, hub, token, push_key=None):
 
     def export(req):
         id = req.path_params['thread']
-        if store.thread(id) is None: return err('no such thread', 404)
-        return PlainTextResponse(store.export(id), media_type='text/markdown; charset=utf-8', headers={'Content-Disposition': f'attachment; filename="{id}.md"'})
+        if (t := store.thread(id)) is None: return err('no such thread', 404)
+        return PlainTextResponse(store.export(id), media_type='text/markdown; charset=utf-8', headers={'Content-Disposition': md_name(t['title'])})
 
     async def send(req):
         d, id = await body(req), req.path_params['thread']

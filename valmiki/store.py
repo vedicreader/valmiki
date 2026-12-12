@@ -152,7 +152,7 @@ class Store:
                       thread, after, before or 2**62, n)[::-1]
         return [{**r, 'meta': json.loads(r['meta'] or '{}')} for r in rows]
 
-    def first_msg_id(self, thread): return (self.one('select min(id) m from msgs where thread=?', thread) or {}).get('m')
+    def first_msg_id(self, thread): return (self.one("select min(id) m from msgs where thread=? and not (role='bot' and text='')", thread) or {}).get('m')
 
     def export(self, thread):
         "The chat as markdown: who said what, with tool calls, asks and errors as quotes."
