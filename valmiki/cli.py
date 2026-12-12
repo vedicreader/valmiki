@@ -38,8 +38,8 @@ def serve(a):
 
 def pair(a):
     from .app import token_for
+    if a.reset: (home_dir(a.home)/'token').unlink(missing_ok=True); print('token reset; restart serve and pair again with:')
     for u in pair_urls(token_for(home_dir(a.home)), a.host, a.port): print(u)
-    if a.reset: (home_dir(a.home)/'token').unlink(); print('token reset; restart serve and pair again')
 
 def bot(a):
     from .store import Store

@@ -11,12 +11,17 @@ class Scheduler:
         "Start each due schedule whose thread is idle; returns the ids started."
         out = []
         for s in self.store.due(now):
-            if self.store.thread(s['thread']) is None: self.store.del_schedule(s['id']); continue
+            if not self.runnable(s): self.store.del_schedule(s['id']); continue
             if self.hub.busy(s['thread']): continue
             self.store.bump(s['id'], s['every'])
             self.hub.send(s['thread'], f"⏰ {s['prompt']}", to=[s['bot']] if self.store.members(s['thread']) else None)
             out.append(s['id'])
         return out
+
+    def runnable(self, s):
+        "True while the schedule's chat and bot exist, and the bot is still in it."
+        th = self.store.thread(s['thread'])
+        return bool(th and self.store.bot(s['bot']) and (th['bot'] == s['bot'] or s['bot'] in self.store.members(th['id'])))
 
     def run(self):
         while not self.stop_.wait(self.every):

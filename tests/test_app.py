@@ -150,3 +150,110 @@ def test_web_push_reaches_a_subscription_endpoint(tmp_path):
     srv.shutdown()
     assert sorted(p for p, _, _ in got) == ['/gone', '/live'] and all(h['authorization'].startswith('vapid ') and h['content-encoding'] == 'aes128gcm' and h['ttl'] == '3600' and body for _, h, body in got)
     assert [s['endpoint'].rsplit('/', 1)[1] for s in st.subs()] == ['live'], 'a 410 drops the subscription'
+
+def test_a_message_sent_while_a_chat_wakes_up_waits_for_the_turn_and_is_answered(env):
+    "A cold agent takes a while to open; a message sent meanwhile is kept for the next turn, never run beside the first."
+    app, c, bes = env
+    st, hub = app.state.store, app.state.hub
+    th, mk, seen = st.add_thread('valmiki')['id'], hub.mk, []
+    def slow(bot, session, cfg):
+        time.sleep(.3); a = mk(bot, session, cfg)
+        bes[session].steps = [Step('Done.')]
+        return a
+    hub.mk = slow
+    hub.bus.pub = lambda e: seen.append(e)
+    assert hub.send(th, 'one') == 'started' and hub.send(th, 'two') == 'steered'
+    until(lambda: not hub.busy(th) and any(e.get('type') == 'BUSY' and not e['busy'] for e in seen))
+    assert [m['role'] for m in st.msgs(th)] == ['user', 'user', 'bot', 'bot'], 'each message got a turn of its own'
+    assert [e['busy'] for e in seen if e.get('type') == 'BUSY'] == [True, True, False], 'the second turn started only after the first ended'
+
+def test_stopping_a_turn_drops_what_it_never_read(env):
+    app, c, bes = env
+    st, hub = app.state.store, app.state.hub
+    th = st.add_thread('valmiki')['id']
+    hub.agent(th); bes[th].steps = [Step('Slow.', pause=.3), Step('Never.')]
+    hub.send(th, 'one'); hub.send(th, 'two'); hub.cancel(th)
+    until(lambda: not hub.busy(th))
+    assert 'Never.' not in [m['text'] for m in st.msgs(th)]
+
+def test_a_bot_cancels_only_its_own_schedules(tmp_path):
+    from valmiki.hub import bot_tools
+    st = Store(tmp_path)
+    a, b = st.add_bot('A'), st.add_bot('B')
+    sa, sb = (st.add_schedule(x['id'], st.add_thread(x['id'])['id'], 'p', '1h') for x in (a, b))
+    _, ls, cancel = bot_tools(st, None, a, '')
+    assert 'no schedule' in cancel(sb['id']) and st.schedule(sb['id'])
+    assert cancel(sa['id']) == 'cancelled' and st.schedule(sa['id']) is None
+    assert ls() == 'none'
+
+def test_deleting_a_bot_removes_its_room_schedules_and_a_schedule_for_a_bot_gone_from_the_room_is_dropped(env):
+    app, c, bes = env
+    st, sc = app.state.store, app.state.sched
+    for b in ('Scout', 'Scribe', 'Ops'): st.add_bot(b)
+    room = st.add_room('Desk', ['scout', 'scribe', 'ops'])['id']
+    s1, s2 = st.add_schedule('scout', room, 'x', '1h'), st.add_schedule('ops', room, 'y', '1h')
+    c.post('/api/pair', json={'token': app.state.token})
+    assert c.delete('/api/bots/scout').status_code == 200 and st.schedule(s1['id']) is None
+    assert c.patch(f'/api/threads/{room}', json={'members': ['scribe']}).status_code == 200
+    assert sc.tick(time.time() + 3601) == [] and st.schedule(s2['id']) is None
+
+def test_schedules_pause_resume_and_validate(env):
+    app, c, _ = env
+    c.post('/api/pair', json={'token': app.state.token})
+    assert c.post('/api/schedules', json={'bot': 'nobody', 'prompt': 'x', 'every': '1h'}).status_code == 404
+    assert c.post('/api/schedules', json={'bot': 'valmiki', 'prompt': '', 'every': '1h'}).status_code == 400
+    other = app.state.store.add_thread(app.state.store.add_bot('Ops')['id'])['id']
+    assert c.post('/api/schedules', json={'bot': 'valmiki', 'prompt': 'x', 'every': '1h', 'thread': other}).status_code == 400
+    s = c.post('/api/schedules', json={'bot': 'valmiki', 'prompt': 'stretch', 'every': '1h'}).json()
+    assert c.patch(f"/api/schedules/{s['id']}", json={'on': False}).json()['on_'] == 0
+    assert app.state.store.due(time.time() + 7200) == [], 'a paused schedule never fires'
+    assert c.patch(f"/api/schedules/{s['id']}", json={'on': True}).json()['on_'] == 1 and app.state.store.due(time.time() + 3601)
+    assert c.patch('/api/schedules/s_nope', json={'on': True}).status_code == 404
+
+def test_api_rejects_bad_input_with_4xx(env):
+    app, c, _ = env
+    c.post('/api/pair', json={'token': app.state.token})
+    th = c.post('/api/bots/valmiki/threads').json()['id']
+    assert c.patch('/api/bots/valmiki', json={'approve': 'yolo'}).status_code == 400
+    assert c.patch('/api/bots/nobody', json={'name': 'x'}).status_code == 404
+    assert c.post('/api/bots', json={'name': 'X', 'approve': 'yolo'}).status_code == 400
+    assert c.post(f'/api/threads/{th}/send', json={'text': 'hi', 'images': ['data:image/png;base64,***']}).status_code == 400
+    assert c.get(f'/api/threads/{th}?after=abc').status_code == 200
+
+def test_older_messages_page_in_and_a_chat_exports_as_markdown(env):
+    app, c, _ = env
+    st = app.state.store
+    c.post('/api/pair', json={'token': app.state.token})
+    th = st.add_thread('valmiki', 'Notes')['id']
+    for i in range(205): st.add_msg(th, 'user' if i % 2 == 0 else 'bot', f'm{i}', **({} if i % 2 == 0 else {'bot': 'valmiki'}))
+    got = c.get(f'/api/threads/{th}').json()
+    assert len(got['msgs']) == 200 and got['more'] and got['msgs'][-1]['text'] == 'm204'
+    old = c.get(f"/api/threads/{th}?before={got['msgs'][0]['id']}").json()
+    assert [m['text'] for m in old['msgs']] == [f'm{i}' for i in range(5)] and not old['more']
+    md = c.get(f'/api/threads/{th}/export')
+    assert md.headers['content-type'].startswith('text/markdown') and md.text.startswith('# Notes\n\n**You:** m0\n\n**Valmiki:** m1')
+
+def test_what_an_earlier_room_bot_never_read_runs_next(env):
+    "In a room each bot has its own agent; a message steered to one that hands off is drained and answered."
+    app, c, bes = env
+    st, hub = app.state.store, app.state.hub
+    for b in ('Scout', 'Scribe'): st.add_bot(b)
+    room = st.add_room('Desk', ['scout', 'scribe'])['id']
+    for b, text in (('scout', 'Found it. @Scribe write it up.'), ('scribe', 'Written.')):
+        hub.agent(room, b); bes[f'{room}~{b}'].steps = [Step(text)]
+    scout, left = hub.agent(room, 'scout'), [['and the dates too']]
+    scout.leftovers = lambda: left.pop() if left else []
+    hub.send(room, '@scout where is Hampi?')
+    until(lambda: not hub.busy(room))
+    assert not left and [m['meta'].get('bot') for m in st.msgs(room) if m['role'] == 'bot'][:3] == ['scout', 'scribe', 'scout']
+
+def test_a_busy_room_refuses_a_members_change_without_renaming(env):
+    app, c, _ = env
+    st, hub = app.state.store, app.state.hub
+    for b in ('Scout', 'Scribe'): st.add_bot(b)
+    room = st.add_room('Desk', ['scout', 'scribe'])['id']
+    c.post('/api/pair', json={'token': app.state.token})
+    hub.runs[room] = None
+    try: assert c.patch(f'/api/threads/{room}', json={'title': 'New', 'members': ['scout']}).status_code == 409
+    finally: hub.runs.pop(room)
+    assert st.thread(room)['title'] == 'Desk'

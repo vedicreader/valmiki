@@ -52,6 +52,16 @@ def next_at(every, now=None):
         at = time.mktime((t.tm_year, t.tm_mon, t.tm_mday + d, p[0], p[1], 0, 0, 0, -1))
         if at > now and time.localtime(at).tm_wday in p[2]: return at
 
+VERDICT = {True: 'allowed', False: 'denied', None: 'unanswered'}
+
+def md_row(m, bot='Bot'):
+    "One message as markdown; `bot` names the bot that wrote it."
+    if m['role'] == 'user': return f"**You:** {m['text']}"
+    if m['role'] == 'bot': return f"**{bot}:** {m['text']}"
+    if m['role'] == 'tool': return f"> 🔧 `{m['text']}`"
+    if m['role'] == 'ask': return f"> 🔒 {m['text']} · {VERDICT.get(m['meta'].get('answer'), 'answered')}"
+    return f"> ⚠ {m['text']}"
+
 def _row(c, r): return {k[0]: v for k, v in zip(c.description, r)}
 
 class Store:
@@ -92,6 +102,7 @@ class Store:
     def del_bot(self, id):
         for t in self.threads(id): self.del_thread(t['id'])
         for r in self.rooms(): self.set_thread(r['id'], members=[b for b in json.loads(r['members'] or '[]') if b != id])
+        self.q('delete from schedules where bot=?', id)
         self.q('delete from bots where id=?', id)
 
     # threads
@@ -135,9 +146,18 @@ class Store:
     def set_text(self, id, text): self.q('update msgs set text=? where id=?', text, id)
     def del_msg(self, id): self.q('delete from msgs where id=?', id)
 
-    def msgs(self, thread, after=0, n=200):
-        rows = self.q("select * from msgs where thread=? and id>? and not (role='bot' and text='') order by id desc limit ?", thread, after, n)[::-1]
+    def msgs(self, thread, after=0, n=200, before=None):
+        "Up to the newest `n` rows of `thread` with `after < id < before`, oldest first."
+        rows = self.q("select * from msgs where thread=? and id>? and id<? and not (role='bot' and text='') order by id desc limit ?",
+                      thread, after, before or 2**62, n)[::-1]
         return [{**r, 'meta': json.loads(r['meta'] or '{}')} for r in rows]
+
+    def first_msg_id(self, thread): return (self.one('select min(id) m from msgs where thread=?', thread) or {}).get('m')
+
+    def export(self, thread):
+        "The chat as markdown: who said what, with tool calls, asks and errors as quotes."
+        t, names = self.thread(thread), {b['id']: b['name'] for b in self.bots()}
+        return f"# {t['title']}\n\n" + '\n\n'.join(md_row(m, names.get(m['meta'].get('bot') or t['bot'], 'Bot')) for m in self.msgs(thread, n=2**31)) + '\n'
 
     def last_msg(self, thread): return self.one("select role, text, at from msgs where thread=? and role in ('user','bot') and text!='' order by id desc limit 1", thread)
 
@@ -160,7 +180,16 @@ class Store:
     def add_schedule(self, bot, thread, prompt, every):
         id = uid('s_')
         self.q('insert into schedules values(?,?,?,?,?,?,?,?)', id, bot, thread, prompt, every, next_at(every), 1, time.time())
-        return self.one('select * from schedules where id=?', id)
+        return self.schedule(id)
+
+    def schedule(self, id): return self.one('select * from schedules where id=?', id)
+
+    def set_schedule_on(self, id, on):
+        "Pause or resume a schedule; resuming moves its next run on from now. A past `once@` cannot resume."
+        s = self.schedule(id)
+        if s and on: self.q('update schedules set on_=1, next=? where id=?', next_at(s['every']), id)
+        elif s: self.q('update schedules set on_=0 where id=?', id)
+        return self.schedule(id)
 
     def due(self, now=None): return self.q('select * from schedules where on_=1 and next<=?', now or time.time())
     def bump(self, id, every):

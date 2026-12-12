@@ -118,13 +118,28 @@ async function openThread(id) {
   sub(); mark();
   $('#chips').replaceChildren(...(S.room || []).map(b => h('button', { type: 'button', className: 'chip', style: `--h:${hue(b.id)}`, textContent: `${b.emoji} ${b.name}`, onclick: () => mention(b) })));
   $('#chips').hidden = !S.room;
-  $('#msgs').replaceChildren(...t.msgs.map(row));
+  $('#msgs').replaceChildren(...(t.more ? [earlier(t.msgs[0].id)] : []), ...t.msgs.map(row));
   if (!t.msgs.length) $('#msgs').append(h('div', { className: 'empty' }, S.room ? h('span', { className: 'av-stack big' }, S.room.slice(0, 3).map(b => av(b, false, 'mini'))) : av(S.bot, false, 'big'),
     h('b', { textContent: S.room ? t.title : S.bot.name }), h('span', { textContent: S.room ? 'Talk to the room. @mention a bot to pick who answers.' : firstLine(S.bot.persona) || `Say hello to ${S.bot.name}.` }),
     h('div', { className: 'suggest' }, SUGGEST.map(s => h('button', { type: 'button', className: 'sug', textContent: s, onclick: () => { const i = $('#input'); i.value = s; i.focus(); grow(); } })))));
   for (const a of t.waiting) if (!S.asks[a.id]) $('#msgs').append(askCard({ ...a, event: 'raised' }));
   setBusy(t.busy);
   show('chat'); scroll(true);
+}
+
+// A button at the top that pages in the 200 messages before `before`, keeping the view still.
+function earlier(before) {
+  const b = h('button', { type: 'button', className: 'earlier', textContent: 'Show earlier messages', onclick: async () => {
+    const m = $('#msgs'), h0 = m.scrollHeight, id = S.thread.id;
+    b.disabled = true;
+    try {
+      const t = await api(`/threads/${id}?before=${before}`);
+      if (S.thread?.id !== id) return;
+      b.replaceWith(...(t.more ? [earlier(t.msgs[0].id)] : []), ...t.msgs.map(row));
+      m.scrollTop += m.scrollHeight - h0;
+    } catch (e) { b.disabled = false; err(e); }
+  } });
+  return b;
 }
 
 function sub() {
@@ -339,9 +354,11 @@ async function send(ev) {
   ev.preventDefault();
   const text = $('#input').value.trim(), images = S.imgs;
   if (!text && !images.length) return;
+  const thumbs = [...$('#thumbs').children];
   $('#input').value = ''; grow(); S.imgs = []; $('#thumbs').replaceChildren();
   Voice.stop();
-  try { await post(`/threads/${S.thread.id}/send`, { text, images }); } catch (e) { err(e); }
+  try { await post(`/threads/${S.thread.id}/send`, { text, images }); }
+  catch (e) { err(e); if (!$('#input').value) { $('#input').value = text; S.imgs = images; $('#thumbs').replaceChildren(...thumbs); grow(); } }
 }
 function grow() { const t = $('#input'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, innerHeight * .4) + 'px'; $('#composer').classList.toggle('typed', !!t.value.trim() || S.imgs.length > 0); }
 
@@ -389,8 +406,11 @@ async function chatSheet() {
     h('ul', { className: 'sheet-list' }, ts.map(t => h('li', { className: t.id === S.thread.id ? 'cur' : '', onclick: () => { close(); openThread(t.id); } },
       t.busy ? h('i', { className: 'pulse' }) : null, h('span', { className: 'grow', textContent: t.title }), h('small', { className: 'li-meta', textContent: ago(t.at) }),
       h('button', { type: 'button', className: 'icon sm', title: 'Delete chat', ariaLabel: 'Delete chat', onclick: async ev => { ev.stopPropagation(); if (confirm('Delete this chat?')) { await api(`/threads/${t.id}`, { method: 'DELETE' }); t.id === S.thread.id ? (close(), openBot(S.bot.id)) : chatSheet(); } } }, ico('trash'))))),
-    acts(btn('Model…', modelSheet), btn('Schedules…', () => schedSheet(S.bot.id)), btn('Bot settings…', () => botSheet(S.bot)), btn('New chat', async () => { close(); openThread((await post(`/bots/${S.bot.id}/threads`)).id); }, 'primary')));
+    acts(btn('Model…', modelSheet), btn('Schedules…', () => schedSheet(S.bot.id)), btn('Export', () => exportChat(S.thread)), btn('Bot settings…', () => botSheet(S.bot)), btn('New chat', async () => { close(); openThread((await post(`/bots/${S.bot.id}/threads`)).id); }, 'primary')));
 }
+
+// Download a chat as markdown.
+function exportChat(t) { h('a', { href: `/api/threads/${t.id}/export`, download: `${(t.title || 'chat').replace(/[^\w -]+/g, '').trim() || 'chat'}.md` }).click(); }
 
 let models = null;
 async function modelList() {
@@ -463,7 +483,9 @@ async function schedSheet(bot) {
   sheet(h('h2', { textContent: bot ? `Schedules · ${name(bot)}` : 'Schedules' }),
     h('ul', { className: 'sheet-list' }, ss.length ? ss.map(s => h('li', { onclick: () => { close(); openThread(s.thread); } },
       h('span', { className: 'grow' }, h('b', { textContent: `${bot ? '' : (botOf(s.bot)?.emoji || '') + ' ' + name(s.bot) + ' · '}${s.every}` }), h('br'), h('small', { textContent: s.prompt })),
-      h('small', { className: 'li-meta', textContent: new Date(s.next * 1000).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) }),
+      h('small', { className: 'li-meta', textContent: s.on_ ? new Date(s.next * 1000).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : 'paused' }),
+      h('input', { type: 'checkbox', role: 'switch', checked: !!s.on_, title: s.on_ ? 'Pause' : 'Resume', ariaLabel: s.on_ ? 'Pause schedule' : 'Resume schedule', onclick: ev => ev.stopPropagation(),
+        onchange: async ev => { try { await api(`/schedules/${s.id}`, { method: 'PATCH', body: { on: ev.target.checked } }); } catch (e) { alert(e.message); } schedSheet(bot); } }),
       h('button', { type: 'button', className: 'icon sm', title: 'Delete schedule', ariaLabel: 'Delete schedule', onclick: async ev => { ev.stopPropagation(); await api(`/schedules/${s.id}`, { method: 'DELETE' }); schedSheet(bot); } }, ico('trash')))) : h('li', { className: 'muted none', textContent: 'None yet. Ask a bot to remind you, or add one here.' })),
     bot ? field('Prompt', prompt) : null, bot ? field('Every', every) : null,
     acts(btn('Close', close), bot ? btn('Add', async () => { try { await post('/schedules', { bot, prompt: prompt.value, every: every.value, thread: S.thread?.id }); schedSheet(bot); } catch (e) { alert(e.message); } }, 'primary') : null));
