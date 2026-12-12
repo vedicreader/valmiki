@@ -123,9 +123,9 @@ def mk_routes(store, hub, token, push_key=None):
         if req.method == 'DELETE': hub.cancel(id); hub.drop(id); store.del_thread(id); return ok()
         if req.method == 'PATCH':
             d = await body(req)
+            if 'members' in d and t['bot'] == '' and hub.busy(id): return err('wait for the turn to finish, or stop it, before changing members', 409)
             if 'title' in d: store.set_thread(id, title=d['title'])
             if 'members' in d and t['bot'] == '':
-                if hub.busy(id): return err('wait for the turn to finish, or stop it, before changing members', 409)
                 store.set_thread(id, members=[b for b in d['members'] if store.bot(b)]); hub.drop(id)
             if 'model' in d:
                 try: hub.set_model(id, d['model'])

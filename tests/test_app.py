@@ -232,3 +232,28 @@ def test_older_messages_page_in_and_a_chat_exports_as_markdown(env):
     assert [m['text'] for m in old['msgs']] == [f'm{i}' for i in range(5)] and not old['more']
     md = c.get(f'/api/threads/{th}/export')
     assert md.headers['content-type'].startswith('text/markdown') and md.text.startswith('# Notes\n\n**You:** m0\n\n**Valmiki:** m1')
+
+def test_what_an_earlier_room_bot_never_read_runs_next(env):
+    "In a room each bot has its own agent; a message steered to one that hands off is drained and answered."
+    app, c, bes = env
+    st, hub = app.state.store, app.state.hub
+    for b in ('Scout', 'Scribe'): st.add_bot(b)
+    room = st.add_room('Desk', ['scout', 'scribe'])['id']
+    for b, text in (('scout', 'Found it. @Scribe write it up.'), ('scribe', 'Written.')):
+        hub.agent(room, b); bes[f'{room}~{b}'].steps = [Step(text)]
+    scout, left = hub.agent(room, 'scout'), [['and the dates too']]
+    scout.leftovers = lambda: left.pop() if left else []
+    hub.send(room, '@scout where is Hampi?')
+    until(lambda: not hub.busy(room))
+    assert not left and [m['meta'].get('bot') for m in st.msgs(room) if m['role'] == 'bot'][:3] == ['scout', 'scribe', 'scout']
+
+def test_a_busy_room_refuses_a_members_change_without_renaming(env):
+    app, c, _ = env
+    st, hub = app.state.store, app.state.hub
+    for b in ('Scout', 'Scribe'): st.add_bot(b)
+    room = st.add_room('Desk', ['scout', 'scribe'])['id']
+    c.post('/api/pair', json={'token': app.state.token})
+    hub.runs[room] = None
+    try: assert c.patch(f'/api/threads/{room}', json={'title': 'New', 'members': ['scout']}).status_code == 409
+    finally: hub.runs.pop(room)
+    assert st.thread(room)['title'] == 'Desk'

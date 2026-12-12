@@ -189,7 +189,7 @@ class Hub:
 
     def _unread(self, thread, a):
         "Messages sent during the turn that no turn read, taken once; none after the user stopped the turn."
-        left = [(t, []) for t in (a.leftovers() if a is not None else [])] + self.pending.pop(thread, [])
+        left = self.pending.pop(thread, []) + [(t, []) for t in (a.leftovers() if a is not None else [])]
         return [] if thread in self.stopped else left
 
     def _work(self, work, thread, text, images, to):
@@ -220,6 +220,7 @@ class Hub:
             self.pub(thread, **e, **tag)
             if e['type'] == 'CUSTOM' and e.get('name') == 'ask' and e['value']['event'] == 'raised': self._tell(thread, f"asks: {e['value']['summary']}", bot)
             if e['type'] == 'RUN_ERROR': err = e.get('message', '')
+        with self.lock: self.pending.setdefault(thread, []).extend((t, []) for t in a.leftovers())   # a room's next bot uses another agent
         return keep.last, err
 
     def route(self, thread, text, bots):
