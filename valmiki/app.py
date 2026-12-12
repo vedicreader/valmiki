@@ -4,7 +4,7 @@ from pathlib import Path
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from .hub import Hub, decode_image
@@ -18,6 +18,7 @@ __all__ = ['mk_app', 'token_for', 'fanout']
 WEB = Path(__file__).parent/'web'
 OPEN = ('/', '/app.js', '/app.css', '/manifest.webmanifest', '/sw.js', '/icon.svg', '/api/pair', '/api/health')
 COOKIE = 'vk'
+APPROVE = ('ask', 'edits', 'auto')
 
 def token_for(home):
     "The pairing token in `home/token`, made on first use."
@@ -48,6 +49,11 @@ def fanout(*fns):
             except Exception as e: print('valmiki notify:', e)
     return notify if fns else None
 
+def num(req, k, d=0):
+    "Query param `k` as an int, `d` when absent or not a number."
+    try: return int(req.query_params.get(k, d))
+    except ValueError: return d
+
 def thread_row(store, hub, t):
     last = store.last_msg(t['id'])
     return {**t, 'members': store.members(t['id']), 'busy': hub.busy(t['id']), 'last': (last or {}).get('text', '')[:120]}
@@ -77,16 +83,21 @@ def mk_routes(store, hub, token, push_key=None):
     async def add_bot(req):
         d = await body(req)
         if not str(d.get('name', '')).strip(): return err('a bot needs a name')
+        if d.get('approve', 'ask') not in APPROVE: return err(f"approve must be one of {', '.join(APPROVE)}")
         b = store.add_bot(**{k: d[k] for k in ('name', 'emoji', 'persona', 'model', 'root', 'approve', 'web', 'max_cost', 'voice') if k in d})
         hub.pub('', type='BOTS')
         return ok(b)
 
     async def edit_bot(req):
         id = req.path_params['bot']
+        if not store.bot(id): return err('no such bot', 404)
         if req.method == 'DELETE':
             for t in store.threads(id): hub.drop(t['id'])
             store.del_bot(id)
-        else: store.set_bot(id, **await body(req)); hub.reset_bot(id)
+        else:
+            d = await body(req)
+            if d.get('approve', 'ask') not in APPROVE: return err(f"approve must be one of {', '.join(APPROVE)}")
+            store.set_bot(id, **d); hub.reset_bot(id)
         hub.pub('', type='BOTS')
         return ok(store.bot(id) or {})
 
@@ -113,16 +124,27 @@ def mk_routes(store, hub, token, push_key=None):
         if req.method == 'PATCH':
             d = await body(req)
             if 'title' in d: store.set_thread(id, title=d['title'])
-            if 'members' in d and t['bot'] == '': store.set_thread(id, members=[b for b in d['members'] if store.bot(b)]); hub.drop(id)
+            if 'members' in d and t['bot'] == '':
+                if hub.busy(id): return err('wait for the turn to finish, or stop it, before changing members', 409)
+                store.set_thread(id, members=[b for b in d['members'] if store.bot(b)]); hub.drop(id)
             if 'model' in d:
                 try: hub.set_model(id, d['model'])
                 except Exception as e: return err(str(e))
             return ok(store.thread(id))
-        return ok({**thread_row(store, hub, t), 'model_name': hub.model_name(id), 'msgs': store.msgs(id, int(req.query_params.get('after', 0))), 'waiting': hub.waiting(id)})
+        ms = store.msgs(id, num(req, 'after'), before=num(req, 'before') or None)
+        more = bool(ms) and ms[0]['id'] > (store.first_msg_id(id) or 0)
+        return ok({**thread_row(store, hub, t), 'model_name': hub.model_name(id), 'msgs': ms, 'more': more, 'waiting': hub.waiting(id)})
+
+    def export(req):
+        id = req.path_params['thread']
+        if store.thread(id) is None: return err('no such thread', 404)
+        return PlainTextResponse(store.export(id), media_type='text/markdown; charset=utf-8', headers={'Content-Disposition': f'attachment; filename="{id}.md"'})
 
     async def send(req):
         d, id = await body(req), req.path_params['thread']
-        text, imgs = str(d.get('text', '')).strip(), [decode_image(s) for s in d.get('images', [])]
+        text = str(d.get('text', '')).strip()
+        try: imgs = [decode_image(s) for s in d.get('images') or []]
+        except ValueError as e: return err(str(e))
         if not text and not imgs: return err('empty message')
         try: return ok({'state': await asyncio.to_thread(hub.send, id, text or 'What is in this picture?', imgs, d.get('to') or None)})
         except KeyError: return err('no such thread', 404)
@@ -138,12 +160,20 @@ def mk_routes(store, hub, token, push_key=None):
 
     async def add_schedule(req):
         d = await body(req)
+        bot, prompt, th = str(d.get('bot', '')), str(d.get('prompt', '')).strip(), d.get('thread')
+        if not store.bot(bot): return err('no such bot', 404)
+        if not prompt: return err('a schedule needs a prompt')
         try: next_at(d.get('every', ''))
         except ValueError as e: return err(str(e))
-        th = d.get('thread') or store.add_thread(d['bot'], f"⏰ {d['prompt'][:50]}")['id']
-        return ok(store.add_schedule(d['bot'], th, d['prompt'], d['every']))
+        if th and not ((t := store.thread(th)) and (t['bot'] == bot or bot in store.members(th))): return err(f'{bot} is not in that chat')
+        return ok(store.add_schedule(bot, th or store.add_thread(bot, f"⏰ {prompt[:50]}")['id'], prompt, d['every']))
 
-    def del_schedule(req): store.del_schedule(req.path_params['id']); return ok()
+    async def edit_schedule(req):
+        id = req.path_params['id']
+        if req.method == 'DELETE': store.del_schedule(id); return ok()
+        if store.schedule(id) is None: return err('no such schedule', 404)
+        try: return ok(store.set_schedule_on(id, bool((await body(req)).get('on'))))
+        except ValueError as e: return err(str(e))
 
     async def models(req):
         from ramabana.core import available_models
@@ -191,8 +221,8 @@ def mk_routes(store, hub, token, push_key=None):
             R('/api/voice', voice_info), R('/api/tts', tts, methods=['POST']), R('/api/stt', stt, methods=['POST']),
             R('/api/push', push_info), R('/api/push/sub', push_sub, methods=['POST', 'DELETE']),
             R('/api/threads/{thread}', thread, methods=['GET', 'PATCH', 'DELETE']), R('/api/threads/{thread}/send', send, methods=['POST']),
-            R('/api/threads/{thread}/cancel', cancel, methods=['POST']), R('/api/threads/{thread}/asks/{ask}', answer, methods=['POST']),
-            R('/api/schedules', schedules), R('/api/schedules', add_schedule, methods=['POST']), R('/api/schedules/{id}', del_schedule, methods=['DELETE']),
+            R('/api/threads/{thread}/cancel', cancel, methods=['POST']), R('/api/threads/{thread}/export', export), R('/api/threads/{thread}/asks/{ask}', answer, methods=['POST']),
+            R('/api/schedules', schedules), R('/api/schedules', add_schedule, methods=['POST']), R('/api/schedules/{id}', edit_schedule, methods=['PATCH', 'DELETE']),
             R('/api/models', models), R('/api/events', events), Mount('/', StaticFiles(directory=WEB))]
 
 def mk_app(home, mk=None, notify=None, sched=True, push=True):

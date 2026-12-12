@@ -1,5 +1,5 @@
 "Live agents per chat, their turns, rooms of several bots, and one event bus for every page."
-import asyncio, base64, re, threading
+import asyncio, base64, binascii, re, threading, time
 from collections import OrderedDict
 from .store import next_at
 
@@ -49,17 +49,24 @@ def bot_tools(store, agent, bot, thread):
         return f"scheduled {store.add_schedule(bot['id'], thread, prompt, every)['id']}"
     def list_schedules() -> str:
         "This bot's schedules: id, every, prompt."
-        return '\n'.join(f"{s['id']} · {s['every']} · {s['prompt']}" for s in store.schedules(bot['id'])) or 'none'
+        return '\n'.join(sched_line(s) for s in store.schedules(bot['id'])) or 'none'
     def cancel_schedule(id: str, # a schedule id from list_schedules
                         ) -> str:
         "Stop one of this bot's schedules."
+        if (store.schedule(id) or {}).get('bot') != bot['id']: return f'no schedule {id} of yours; see list_schedules'
         store.del_schedule(id)
         return 'cancelled'
     return schedule_task, list_schedules, cancel_schedule
 
+def sched_line(s):
+    "A schedule as one line: id, spec, next run or paused, prompt."
+    when = time.strftime('%Y-%m-%d %H:%M', time.localtime(s['next'])) if s['on_'] else 'paused'
+    return f"{s['id']} · {s['every']} · next {when} · {s['prompt']}"
+
 def decode_image(s):
-    "Bytes of a data URL or bare base64 string."
-    return base64.b64decode(s.split(',', 1)[1] if s.startswith('data:') else s)
+    "Bytes of a data URL or bare base64 string; ValueError when it is neither."
+    try: return base64.b64decode(str(s).split(',', 1)[1] if str(s).startswith('data:') else str(s), validate=True)
+    except (binascii.Error, IndexError) as e: raise ValueError(f'not a base64 image: {e}') from None
 
 def mentions(text, bots):
     "Ids of `bots` that `text` @mentions by id or name, in order of first mention; `@all` or `@everyone` names every bot."
@@ -113,6 +120,7 @@ class Hub:
     def __init__(self, store, mk=mk_bot_agent, notify=None):
         self.store, self.mk, self.notify, self.bus = store, mk, notify or (lambda *a: None), Bus()
         self.live, self.runs, self.cur, self.lock = OrderedDict(), {}, {}, threading.RLock()
+        self.pending, self.stopped = {}, set()   # messages no turn has read yet; chats whose turn the user stopped
 
     def pub(self, thread, **ev): self.bus.pub({'thread': thread, **ev})
 
@@ -165,24 +173,39 @@ class Hub:
         self.pub(thread, type='USER_MESSAGE', id=mid, text=text)
         if th['title'] == 'New chat': self.store.set_thread(thread, title=' '.join(text.split())[:60] or 'New chat'); self.pub(thread, type='THREAD')
         with self.lock:
-            if thread in self.runs and (a := self.cur.get(thread)) is not None: a.steer(text); return 'steered'
-            work = self._room if self.store.members(thread) else self._chat
-            self.runs[thread] = w = threading.Thread(target=self._work, args=(work, thread, text, list(images), to), daemon=True, name=f'valmiki-{thread}')
-        self.pub(thread, type='BUSY', busy=True)
-        w.start()
+            if thread in self.runs:   # steer the turn, or keep it for the next one when no turn listens yet or any more
+                if not ((a := self.cur.get(thread)) is not None and a.steer(text)): self.pending.setdefault(thread, []).append((text, list(images)))
+                return 'steered'
+            self._start(thread, text, images, to)
         return 'started'
 
+    def _start(self, thread, text, images=(), to=None):
+        "Run one turn in a worker thread. Call with `lock` held."
+        work = self._room if self.store.members(thread) else self._chat
+        self.runs[thread] = w = threading.Thread(target=self._work, args=(work, thread, text, list(images), to), daemon=True, name=f'valmiki-{thread}')
+        self.stopped.discard(thread)
+        self.pub(thread, type='BUSY', busy=True)
+        w.start()
+
+    def _unread(self, thread, a):
+        "Messages sent during the turn that no turn read, taken once; none after the user stopped the turn."
+        left = [(t, []) for t in (a.leftovers() if a is not None else [])] + self.pending.pop(thread, [])
+        return [] if thread in self.stopped else left
+
     def _work(self, work, thread, text, images, to):
+        "Run `work`, then the messages it never read as a next turn, else mark the chat idle and notify."
         last, err = '', ''
         try: last, err = work(thread, text, images, to)
         except Exception as e:
             err = f'{type(e).__name__}: {e}'
             self.store.add_msg(thread, 'error', err)
             self.pub(thread, type='RUN_ERROR', message=err)
-        finally:
-            with self.lock: self.runs.pop(thread, None); self.cur.pop(thread, None)
-            self.pub(thread, type='BUSY', busy=False)
-            if not self.bus.subs: self._tell(thread, err or last[:300] or 'done')
+        with self.lock:
+            self.runs.pop(thread, None)
+            left = self._unread(thread, self.cur.pop(thread, None))
+            if left and self.store.thread(thread): return self._start(thread, '\n\n'.join(t for t, _ in left), [i for _, im in left for i in im])
+        self.pub(thread, type='BUSY', busy=False)
+        if not self.bus.subs: self._tell(thread, err or last[:300] or 'done')
 
     def _chat(self, thread, text, images, to): return self._run(thread, None, text, images)
 
@@ -211,7 +234,7 @@ class Hub:
     def _room(self, thread, text, images, to):
         "Each addressed bot answers in turn and reads what came before; a bot's @mention hands work on, up to `MAX_HOPS` times."
         bots = [self.store.bot(b) for b in self.store.members(thread)]
-        queue = list(to or mentions(text, bots) or [self.route(thread, text, bots)])
+        queue = [b for b in to or () if b in {x['id'] for x in bots}] or mentions(text, bots) or [self.route(thread, text, bots)]
         last, err, hops = '', '', 0
         title = self.store.thread(thread)['title']
         while queue:
@@ -230,7 +253,12 @@ class Hub:
         except Exception: pass
 
     def cancel(self, thread):
-        if thread in self.runs and (a := self.cur.get(thread)) is not None: a.cancel()
+        "Stop the running turn; messages it never read are dropped, not run next."
+        with self.lock:
+            if thread not in self.runs: return
+            self.stopped.add(thread); self.pending.pop(thread, None)
+            a = self.cur.get(thread)
+        if a is not None: a.cancel()
 
     def answer(self, thread, ask, ok, note='', session=False):
         "Answer an approval card. `session` approves the rest of that bot's session in this chat."

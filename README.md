@@ -20,8 +20,10 @@ Run the server at home or on a VM. Reach it from your phone over a VPN.
 - Many chats per bot. Each chat is one ramabana session, resumed after a restart.
 - Live replies. Text, tool calls and sub-agent calls stream over one SSE connection.
 - Approval cards in the chat: **Allow**, **Allow all this chat**, **Deny**.
-- Messages sent during a turn steer the running turn.
+- Messages sent during a turn steer the running turn. One the turn never reads gets a turn of its own right after.
 - Stop a turn from the phone.
+- Long chats page in: *Show earlier messages* loads 200 more at a time.
+- Export a chat as markdown from the chat menu.
 - Pictures from the camera or gallery go to the model.
 - Voice:
   - 🔊 reads any reply aloud. *Read replies aloud* in Settings does it for every reply.
@@ -29,7 +31,7 @@ Run the server at home or on a VM. Reach it from your phone over a VPN.
   - 📞 call mode is hands-free: it listens, sends, speaks the reply, and listens again.
   - 🎙 dictates into the composer. It uses the browser's speech recognition, or server transcription where the browser has none (iOS home-screen apps).
 - Model switch per chat, from the models ramabana can reach on the server.
-- Schedules: `15m`, `2h`, `1d`, `daily@07:30`, `mon@09:00`, `mon,wed,fri@18:00`, or `once@2026-12-10 18:00`, in the server's local time. A `once@` schedule runs one time and is then removed. You add them, or a bot adds them with its `schedule_task` tool.
+- Schedules: `15m`, `2h`, `1d`, `daily@07:30`, `mon@09:00`, `mon,wed,fri@18:00`, or `once@2026-12-10 18:00`, in the server's local time. A `once@` schedule runs one time and is then removed. You add them, or a bot adds them with its `schedule_task` tool. Pause and resume them from the schedules sheet; a bot can list and cancel only its own.
 - Notifications when a bot asks for approval or finishes while no page is open: Web Push (`valmiki[push]`, needs HTTPS), or [ntfy](https://ntfy.sh).
 - An installable PWA, plus an Android and iOS shell in `mobile/`.
 
@@ -150,11 +152,12 @@ All routes but the page and `/api/pair` need the token: the cookie, `Authorizati
 | `GET/POST /api/bots`, `PATCH/DELETE /api/bots/{bot}` | bots |
 | `GET/POST /api/bots/{bot}/threads` | chats of a bot |
 | `GET/POST /api/rooms {title, members}` | rooms; `PATCH /api/threads/{id} {members}` edits one |
-| `GET/PATCH/DELETE /api/threads/{id}` | messages, waiting asks; rename or switch model |
+| `GET/PATCH/DELETE /api/threads/{id}` | messages (`?before=id` pages back, `more` says older ones exist), waiting asks; rename or switch model |
+| `GET /api/threads/{id}/export` | the chat as markdown |
 | `POST /api/threads/{id}/send {text, images, to}` | start a turn, or steer the running one; `to` picks room bots |
 | `POST /api/threads/{id}/cancel` | stop the turn |
 | `POST /api/threads/{id}/asks/{ask} {ok, note, session}` | answer an approval |
-| `GET/POST /api/schedules`, `DELETE /api/schedules/{id}` | schedules |
+| `GET/POST /api/schedules`, `PATCH/DELETE /api/schedules/{id} {on}` | schedules; `on` pauses or resumes one |
 | `GET /api/models` | models ramabana can reach |
 | `GET /api/voice`, `POST /api/tts {text, bot}`, `POST /api/stt` (audio body) | voice |
 | `GET /api/push`, `POST/DELETE /api/push/sub` | Web Push key and subscriptions |
@@ -166,7 +169,7 @@ All routes but the page and `/api/pair` need the token: the cookie, `Authorizati
 uv run pytest
 ```
 
-The tests run on ramabana's scripted backend: pairing, a turn with an approval, a bot scheduling its own work, a schedule firing, a room handoff from bot to bot, and @mention parsing. The Web Push test sends to a local endpoint, so it exercises pywebpush's real signing and encryption.
+The tests run on ramabana's scripted backend: pairing, a turn with an approval, a bot scheduling its own work, a schedule firing, a room handoff from bot to bot, @mention parsing, a message sent while a turn starts, paused schedules, paging and export, and bad input getting a 4xx. The Web Push test sends to a local endpoint, so it exercises pywebpush's real signing and encryption.
 
 ## Not yet
 

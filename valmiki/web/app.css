@@ -221,6 +221,8 @@ svg.i { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor;
   box-shadow: var(--sh-1); transition: background var(--fast), border-color var(--fast), transform var(--fast), color var(--fast); }
 .sug:hover { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 35%, transparent); color: var(--accent-fg); }
 .sug:active { transform: scale(.97); }
+.earlier { align-self: center; margin: var(--s2) auto; min-height: 36px; padding: 0 var(--s4); border-radius: 999px; border: 1px solid var(--line2); background: var(--panel); color: var(--fg2); font-size: var(--t-sm); cursor: pointer; }
+.earlier:disabled { opacity: .5; cursor: default; }
 
 /* tool calls: quiet, one line, open on tap; nested calls hang off a rail */
 .tool { align-self: flex-start; max-width: 100%; font-size: var(--t-sm); color: var(--muted); border: 1px solid transparent; border-radius: var(--r-md); padding: 0 var(--s3) 0 var(--s2);
