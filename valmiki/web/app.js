@@ -426,7 +426,7 @@ async function chatSheet() {
   sheet(h('h2', {}, av(S.bot, false, 'mini'), S.bot.name),
     pages.length ? h('div', { className: 'lbl', textContent: 'Pages' }) : null,
     pages.length ? h('ul', { className: 'sheet-list' }, pages.map(pg => h('li', { onclick: () => open(`/p/${S.bot.id}/${pg}`, '_blank') }, h('span', { className: 'grow', textContent: pg.replace(/-/g, ' ') }),
-      h('button', { type: 'button', className: 'icon sm', title: 'Delete page', ariaLabel: 'Delete page', onclick: async ev => { ev.stopPropagation(); if (confirm('Delete this page?')) { await api(`/p/${S.bot.id}/${pg}`, { method: 'DELETE' }); chatSheet(); } } }, ico('trash'))))) : null,
+      h('button', { type: 'button', className: 'icon sm', title: 'Delete page', ariaLabel: 'Delete page', onclick: async ev => { ev.stopPropagation(); if (confirm('Delete this page?')) { await fetch(`/p/${S.bot.id}/${pg}`, { method: 'DELETE', credentials: 'same-origin' }); chatSheet(); } } }, ico('trash'))))) : null,
     h('div', { className: 'lbl', textContent: 'Chats' }),
     h('ul', { className: 'sheet-list' }, ts.map(t => h('li', { className: t.id === S.thread.id ? 'cur' : '', onclick: () => { close(); openThread(t.id); } },
       t.busy ? h('i', { className: 'pulse' }) : null, h('span', { className: 'grow', textContent: t.title }), h('small', { className: 'li-meta', textContent: ago(t.at) }),
@@ -543,7 +543,8 @@ async function schedSheet(bot) {
   const prompt = h('input', { placeholder: 'e.g. summarise new GitHub issues' }), every = h('input', { placeholder: '2h, daily@07:30, mon,fri@09:00, once@2026-12-24 09:00 or hook' });
   const watch = h('input', { type: 'url', placeholder: 'https://example.com/pricing' });
   const when = s => !s.on_ ? 'paused' : s.every === 'hook' ? 'webhook' : new Date(s.next * 1000).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
-  const copyHook = s => navigator.clipboard.writeText(`${location.origin}/hook/${s.id}?k=${s.hook}`).then(() => alert('Webhook URL copied. POST to it to run this schedule.'), () => prompt.value = `${location.origin}/hook/${s.id}?k=${s.hook}`);
+  const copyHook = s => { const u = `${location.origin}/hook/${s.id}?k=${s.hook}`, show = () => window.prompt('POST to this URL to run the schedule:', u);   // no clipboard over plain HTTP
+    navigator.clipboard ? navigator.clipboard.writeText(u).then(() => alert('Webhook URL copied. POST to it to run this schedule.'), show) : show(); };
   sheet(h('h2', { textContent: bot ? `Schedules · ${name(bot)}` : 'Schedules' }),
     h('ul', { className: 'sheet-list' }, ss.length ? ss.map(s => h('li', { onclick: () => { close(); openThread(s.thread); } },
       h('span', { className: 'grow' }, h('b', { textContent: `${bot ? '' : (botOf(s.bot)?.emoji || '') + ' ' + name(s.bot) + ' · '}${s.every}${s.watch ? ' · watches a page' : ''}` }), h('br'),

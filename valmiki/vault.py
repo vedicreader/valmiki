@@ -4,6 +4,12 @@ from pathlib import Path
 
 __all__ = ['fernet', 'origin_of', 'save', 'call']
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    "Return a redirect as is: following it could carry the secret to another origin."
+    def redirect_request(self, *a, **kw): return None
+
+OPEN = urllib.request.build_opener(NoRedirect).open
+
 def fernet(home):
     "A Fernet over the owner-only key in `home/secret.key`, made on first use."
     from cryptography.fernet import Fernet
@@ -30,6 +36,6 @@ def call(store, f, bot, name, url, method='GET', body='', header='Authorization'
     v = f.decrypt(s['value']).decode()
     req = urllib.request.Request(url, data=body.encode() or None, method=method.upper(), headers={header: f'{scheme} {v}'.strip(), 'Content-Type': 'application/json'})
     try:
-        with urllib.request.urlopen(req, timeout=30) as r: code, out = r.status, r.read(20000).decode(errors='replace')
+        with OPEN(req, timeout=30) as r: code, out = r.status, r.read(20000).decode(errors='replace')
     except urllib.error.HTTPError as e: code, out = e.code, e.read(4000).decode(errors='replace')
     return f'{code}\n{out}'.replace(v, '[SECRET]')

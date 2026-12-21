@@ -71,7 +71,7 @@ def bot_tools(store, agent, bot, thread):
 
 def sched_line(s):
     "A schedule as one line: id, spec, next run or paused, prompt."
-    when = time.strftime('%Y-%m-%d %H:%M', time.localtime(s['next'])) if s['on_'] else 'paused'
+    when = 'paused' if not s['on_'] else 'on its webhook' if s['every'] == 'hook' else time.strftime('%Y-%m-%d %H:%M', time.localtime(s['next']))
     return f"{s['id']} · {s['every']} · next {when} · {s['prompt']}"
 
 def decode_image(s):
@@ -269,7 +269,8 @@ class Hub:
     def assign(self, task):
         "Start the task's owner on it in a chat of its own, and mark it doing."
         t = self.store.task(task)
-        th = t['thread'] or self.store.add_thread(t['bot'], f"📋 {t['title'][:56]}")['id']
+        old = self.store.thread(t['thread']) if t['thread'] else None
+        th = old['id'] if old and old['bot'] == t['bot'] else self.store.add_thread(t['bot'], f"📋 {t['title'][:56]}")['id']
         self.store.set_task(task, status='doing', thread=th)
         self.send(th, f"📋 Task {task}: {t['title']}\n\n{t['body']}\n\nWork on it. When it is done or stuck, call update_task with review, done or blocked and a one-line note.")
         return th

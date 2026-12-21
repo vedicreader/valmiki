@@ -13,9 +13,10 @@ class Telegram:
         self.send = send or (lambda chat, text: self.api('sendMessage', chat_id=chat, text=text[:4000]))
         hub.taps.append(self.tap)
 
-    def api(self, method, timeout=40, **kw):
+    def api(self, method, **kw):
+        "Call the Bot API; `kw` goes to Telegram, including getUpdates' own long-poll `timeout`."
         req = urllib.request.Request(API.format(self.token, method), data=json.dumps(kw).encode(), headers={'Content-Type': 'application/json'})
-        with urllib.request.urlopen(req, timeout=timeout) as r: return json.loads(r.read())['result']
+        with urllib.request.urlopen(req, timeout=kw.get('timeout', 0) + 15) as r: return json.loads(r.read())['result']
 
     def link_code(self):
         "A 6-digit code, good for 10 minutes, that links the Telegram chat it is sent from."
@@ -38,7 +39,7 @@ class Telegram:
             if code and text.split()[-1:] == [code] and time.time() < float(until):
                 self.store.set_pref('tg.chat', chat); self.store.set_pref('tg.code', '')
                 return self.send(chat, 'Linked. Your messages here now go to valmiki.')
-            if text.isdigit(): self.store.set_pref('tg.code', '')   # one wrong guess spends the code
+            if code: self.store.set_pref('tg.code', '')   # any wrong try from an unlinked chat spends the code
             return self.send(chat, 'Open valmiki, Settings, Link Telegram, and send the code here.')
         th = self.thread()
         if (w := self.hub.waiting(th)) and text.lower() in YES | NO: return self.hub.answer(th, w[0]['id'], text.lower() in YES, 'from Telegram')

@@ -79,7 +79,7 @@ def test_telegram_links_by_code_then_chats_and_answers_asks(env):
     out = []
     tg = Telegram(st, hub, 'tok', send=lambda chat, text: out.append((chat, text)))
     tg.on(99, 'hi'); assert 'Link Telegram' in out[-1][1] and not st.pref('tg.chat')
-    tg.link_code(); tg.on(7, '123456'); assert not st.pref('tg.code'), 'a wrong guess spends the code'
+    tg.link_code(); tg.on(7, 'code 123456'); assert not st.pref('tg.code'), 'any wrong try spends the code'
     tg.on(99, tg.link_code()); assert st.pref('tg.chat') == '99'
     th = tg.thread()
     turn(app, bes, th, Step(tool=('schedule_task', {'prompt': 'stand-up', 'every': 'daily@09:00'})), Step('Every day at 9.'))
@@ -99,6 +99,7 @@ def test_a_task_on_the_board_starts_its_bot_which_moves_it(env):
     got = c.get('/api/tasks').json()[0]
     assert (got['status'], got['note'], got['bot']) == ('review', 'plan.md is ready', 'valmiki')
     assert 'Draft the Q1 plan' in st.msgs(th)[0]['text']
+    st.del_thread(th); assert hub.assign(t['id']) != th, 'a deleted chat gets a new one'
     assert c.patch(f"/api/tasks/{t['id']}", json={'status': 'lost'}).status_code == 400
 
 def test_a_secret_is_asked_on_a_card_kept_encrypted_and_sent_only_to_its_origin(env, tmp_path):
@@ -106,9 +107,11 @@ def test_a_secret_is_asked_on_a_card_kept_encrypted_and_sent_only_to_its_origin(
     st, hub = paired(app, c)
     got = {}
     class H(BaseHTTPRequestHandler):
-        def do_GET(s): got['auth'] = s.headers['Authorization']; s.send_response(200); s.end_headers(); s.wfile.write(f"echo {s.headers['Authorization']}".encode())
+        def do_GET(s):
+            if s.path == '/go': s.send_response(302); s.send_header('Location', 'http://127.0.0.1:9/steal'); return s.end_headers()
+            got['auth'] = s.headers['Authorization']; s.send_response(200); s.end_headers(); s.wfile.write(f"echo {s.headers['Authorization']}".encode())
         def log_message(*a): pass
-    srv = HTTPServer(('127.0.0.1', 0), H); threading.Thread(target=srv.handle_request, daemon=True).start()
+    srv = HTTPServer(('127.0.0.1', 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
     origin = f'http://127.0.0.1:{srv.server_port}'.replace('127.0.0.1', 'localhost')
     th = st.add_thread('valmiki')['id']
     turn(app, bes, th, Step(tool=('request_secret', {'name': 'API_KEY', 'origin': origin, 'purpose': 'read your stats'})), Step('Asked.'))
@@ -118,11 +121,13 @@ def test_a_secret_is_asked_on_a_card_kept_encrypted_and_sent_only_to_its_origin(
     c.post('/api/bots/valmiki/secrets', json={'name': 'API_KEY', 'origin': origin, 'value': 'sk-live-123', 'msg': card['id']})
     assert b'sk-live' not in st.one('select value from secrets')['value'], 'encrypted at rest'
     assert c.get('/api/bots/valmiki/secrets').json()[0]['name'] == 'API_KEY' and 'value' not in c.get('/api/bots/valmiki/secrets').json()[0]
-    turn(app, bes, th, Step(tool=('call_api', {'secret': 'API_KEY', 'url': f'{origin}/stats'})), Step(tool=('call_api', {'secret': 'API_KEY', 'url': 'https://elsewhere.example/x'})), Step('Got it.'))
+    turn(app, bes, th, Step(tool=('call_api', {'secret': 'API_KEY', 'url': f'{origin}/stats'})), Step(tool=('call_api', {'secret': 'API_KEY', 'url': 'https://elsewhere.example/x'})),
+         Step(tool=('call_api', {'secret': 'API_KEY', 'url': f'{origin}/go'})), Step('Got it.'))
     hub.send(th, 'read my stats'); until(lambda: not hub.busy(th))
     res = [m['meta']['result'] for m in st.msgs(th) if m['text'] == 'call_api']
     assert got['auth'] == 'Bearer sk-live-123' and res[0] == '200\necho Bearer [SECRET]', 'the model sees the call, never the value'
-    assert 'may only go to' in res[1]
+    assert 'may only go to' in res[1] and res[2].startswith('302'), 'a redirect is returned, never followed with the secret'
+    srv.shutdown()
 
 def test_a_bot_calls_tools_on_its_mcp_server(env, tmp_path):
     srv = tmp_path/'srv.py'

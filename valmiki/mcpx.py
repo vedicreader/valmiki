@@ -23,7 +23,9 @@ async def _with(cfg, fn):
 
 def _run(coro, timeout=120):
     "Run `coro` on its own loop in a worker thread, so a caller's loop does not matter."
-    with ThreadPoolExecutor(1) as ex: return ex.submit(asyncio.run, coro).result(timeout)
+    ex = ThreadPoolExecutor(1)
+    try: return ex.submit(asyncio.run, coro).result(timeout)
+    finally: ex.shutdown(wait=False)   # a hung server must not hold the turn past `timeout`
 
 def list_tools(cfgs):
     "Each server's tools as `server.tool: description` and its argument schema, one block per tool."
