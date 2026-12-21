@@ -10,15 +10,18 @@ from starlette.staticfiles import StaticFiles
 from .hub import OPUS, Hub, decode_image
 from .sched import Scheduler
 from .seeds import seed
-from .store import Store, next_at
-from . import voice
+from .store import STATUS, Store, next_at
+from .telegram import telegram
+from .tools import slug
+from . import mcpx, vault, voice
 
 __all__ = ['mk_app', 'token_for', 'fanout']
 
 WEB = Path(__file__).parent/'web'
 OPEN = ('/', '/app.js', '/app.css', '/manifest.webmanifest', '/sw.js', '/icon.svg', '/api/pair', '/api/health')
 COOKIE = 'vk'
-APPROVE = ('ask', 'edits', 'auto')
+APPROVE = ('ask', 'edits', 'judge', 'auto')
+PAGE_CSP = "sandbox allow-scripts allow-popups allow-forms; default-src 'self' 'unsafe-inline' data: blob: https:"   #: a bot's page runs scripts but never as the paired device
 
 def token_for(home):
     "The pairing token in `home/token`, made on first use."
@@ -34,7 +37,7 @@ class Auth:
     "ASGI gate: every path but the page shell needs the pairing token."
     def __init__(self, app, token): self.app, self.token = app, token
     async def __call__(self, scope, recv, send):
-        if scope['type'] != 'http' or scope['path'] in OPEN or authed(Request(scope), self.token): return await self.app(scope, recv, send)
+        if scope['type'] != 'http' or scope['path'] in OPEN or scope['path'].startswith('/hook/') or authed(Request(scope), self.token): return await self.app(scope, recv, send)
         await JSONResponse({'error': 'pair this device first'}, 401)(scope, recv, send)
 
 def ok(x=True): return JSONResponse(x)
@@ -58,7 +61,13 @@ def thread_row(store, hub, t):
     last = store.last_msg(t['id'])
     return {**t, 'members': store.members(t['id']), 'busy': hub.busy(t['id']), 'last': (last or {}).get('text', '')[:120]}
 
-def mk_routes(store, hub, token, push_key=None):
+def bot_problem(d):
+    "Why a bot's fields are bad, or ''."
+    if d.get('approve', 'ask') not in APPROVE: return f"approve must be one of {', '.join(APPROVE)}"
+    if d.get('mcp') and not mcpx.servers(d): return 'mcp must be a JSON object of servers, each with a command or a url'
+    return ''
+
+def mk_routes(store, hub, token, push_key=None, sched=None, tg=None):
     "Every route, as closures over `store` and `hub`."
     async def body(req):
         try: return await req.json()
@@ -83,8 +92,9 @@ def mk_routes(store, hub, token, push_key=None):
     async def add_bot(req):
         d = await body(req)
         if not str(d.get('name', '')).strip(): return err('a bot needs a name')
-        if d.get('approve', 'ask') not in APPROVE: return err(f"approve must be one of {', '.join(APPROVE)}")
+        if why := bot_problem(d): return err(why)
         b = store.add_bot(**{k: d[k] for k in ('name', 'emoji', 'persona', 'model', 'root', 'approve', 'web', 'max_cost', 'voice') if k in d})
+        if d.get('mcp'): b = store.set_bot(b['id'], mcp=d['mcp'])
         hub.pub('', type='BOTS')
         return ok(b)
 
@@ -96,7 +106,7 @@ def mk_routes(store, hub, token, push_key=None):
             store.del_bot(id)
         else:
             d = await body(req)
-            if d.get('approve', 'ask') not in APPROVE: return err(f"approve must be one of {', '.join(APPROVE)}")
+            if why := bot_problem(d): return err(why)
             store.set_bot(id, **d); hub.reset_bot(id)
         hub.pub('', type='BOTS')
         return ok(store.bot(id) or {})
@@ -166,7 +176,75 @@ def mk_routes(store, hub, token, push_key=None):
         try: next_at(d.get('every', ''))
         except ValueError as e: return err(str(e))
         if th and not ((t := store.thread(th)) and (t['bot'] == bot or bot in store.members(th))): return err(f'{bot} is not in that chat')
-        return ok(store.add_schedule(bot, th or store.add_thread(bot, f"⏰ {prompt[:50]}")['id'], prompt, d['every']))
+        if (w := str(d.get('watch') or '')) and not w.startswith(('http://', 'https://')): return err('watch must be an http or https URL')
+        return ok(store.add_schedule(bot, th or store.add_thread(bot, f"⏰ {prompt[:50]}")['id'], prompt, d['every'], w))
+
+    def runs(req): return ok(store.runs(req.path_params['id']))
+
+    async def hook(req):
+        s = store.schedule(req.path_params['id'])
+        if not s or not s['hook'] or not hmac.compare_digest(req.query_params.get('k', '').encode(), s['hook'].encode()): return err('no such hook', 404)
+        if not sched.fire(s['id'], (await req.body()).decode(errors='replace')): return err('that schedule is paused or its chat is gone', 409)
+        return ok({'started': True})
+
+    # pages a bot saved, served sandboxed
+    def pages(req): return ok(sorted(p.stem for p in (store.bot_dir(req.path_params['bot'])/'pages').glob('*.html')) if store.bot(req.path_params['bot']) else [])
+
+    def page_file(req):
+        p = store.bot_dir(req.path_params['bot'])/'pages'/f"{slug(req.path_params['page'])}.html"
+        if not store.bot(req.path_params['bot']) or not p.exists(): return err('no such page', 404)
+        if req.method == 'DELETE': p.unlink(); return ok()
+        return Response(p.read_bytes(), media_type='text/html; charset=utf-8', headers={'Content-Security-Policy': PAGE_CSP, 'Cache-Control': 'no-store'})
+
+    async def memory(req):
+        if not store.bot(id := req.path_params['bot']): return err('no such bot', 404)
+        p = store.memory_path(id)
+        if req.method == 'PUT':
+            p.parent.mkdir(parents=True, exist_ok=True); p.write_text(str((await body(req)).get('text', '')).strip() + '\n')
+        return ok({'text': p.read_text() if p.exists() else ''})
+
+    # the shared task board
+    def tasks(req): return ok(store.tasks())
+
+    async def add_task(req):
+        d = await body(req)
+        if not (title := str(d.get('title', '')).strip()): return err('a task needs a title')
+        if (b := d.get('bot', '')) and not store.bot(b): return err('no such bot', 404)
+        t = store.add_task(title, str(d.get('body', '')), b)
+        if b: await asyncio.to_thread(hub.assign, t['id'])
+        hub.pub('', type='TASKS')
+        return ok(store.task(t['id']))
+
+    async def edit_task(req):
+        if not store.task(id := req.path_params['id']): return err('no such task', 404)
+        if req.method == 'DELETE': store.del_task(id)
+        else:
+            d = await body(req)
+            try: store.set_task(id, **d)
+            except ValueError as e: return err(str(e))
+            if d.get('bot') and store.bot(d['bot']) and store.task(id)['status'] == 'todo': await asyncio.to_thread(hub.assign, id)
+        hub.pub('', type='TASKS')
+        return ok(store.task(id) or {})
+
+    # secrets: names and origins out, values only in
+    def secrets_(req): return ok(store.q('select name, origin, at from secrets where bot=? order by name', req.path_params['bot']))
+
+    async def save_secret(req):
+        d, b = await body(req), req.path_params['bot']
+        if not store.bot(b): return err('no such bot', 404)
+        if not (v := str(d.get('value', ''))): return err('empty secret')
+        try: vault.save(store, hub.fernet, b, str(d.get('name', '')), str(d.get('origin', '')), v)
+        except ValueError as e: return err(str(e))
+        if (m := d.get('msg')): store.set_meta(int(m), saved=True)
+        return ok({'saved': True})
+
+    def del_secret(req): store.q('delete from secrets where bot=? and name=?', req.path_params['bot'], req.path_params['name']); return ok()
+
+    def tg_info(req): return ok({'on': tg is not None, 'linked': bool(store.pref('tg.chat'))})
+    def tg_link(req):
+        if tg is None: return err('set VALMIKI_TELEGRAM to a BotFather token first', 409)
+        if req.method == 'DELETE': store.set_pref('tg.chat', ''); return ok()
+        return ok({'code': tg.link_code()})
 
     async def edit_schedule(req):
         id = req.path_params['id']
@@ -224,22 +302,28 @@ def mk_routes(store, hub, token, push_key=None):
             R('/api/threads/{thread}', thread, methods=['GET', 'PATCH', 'DELETE']), R('/api/threads/{thread}/send', send, methods=['POST']),
             R('/api/threads/{thread}/cancel', cancel, methods=['POST']), R('/api/threads/{thread}/export', export), R('/api/threads/{thread}/asks/{ask}', answer, methods=['POST']),
             R('/api/schedules', schedules), R('/api/schedules', add_schedule, methods=['POST']), R('/api/schedules/{id}', edit_schedule, methods=['PATCH', 'DELETE']),
+            R('/api/schedules/{id}/runs', runs), R('/hook/{id}', hook, methods=['POST']),
+            R('/api/bots/{bot}/pages', pages), R('/p/{bot}/{page}', page_file, methods=['GET', 'DELETE']), R('/api/bots/{bot}/memory', memory, methods=['GET', 'PUT']),
+            R('/api/tasks', tasks), R('/api/tasks', add_task, methods=['POST']), R('/api/tasks/{id}', edit_task, methods=['PATCH', 'DELETE']),
+            R('/api/bots/{bot}/secrets', secrets_), R('/api/bots/{bot}/secrets', save_secret, methods=['POST']), R('/api/bots/{bot}/secrets/{name}', del_secret, methods=['DELETE']),
+            R('/api/telegram', tg_info), R('/api/telegram/link', tg_link, methods=['POST', 'DELETE']),
             R('/api/models', models), R('/api/events', events), Mount('/', StaticFiles(directory=WEB))]
 
-def mk_app(home, mk=None, notify=None, sched=True, push=True):
-    "The app over `home`: store, hub, scheduler, pairing token and Web Push. Seeds the assistant on first run."
+def mk_app(home, mk=None, notify=None, sched=True, push=True, tg=None):
+    "The app over `home`: store, hub, scheduler, pairing token, Web Push and Telegram. Seeds the assistant on first run."
     from .push import vapid_keys, web_push
     store = Store(home)
     if not store.bots(): seed(store)
     wp = web_push(store, home) if push else None
-    hub = Hub(store, **({'mk': mk} if mk else {}), notify=fanout(notify, wp))
-    sc = Scheduler(store, hub)
+    hub = Hub(store, **({'mk': mk} if mk else {}), notify=fanout(notify, wp), fernet=vault.fernet(home))
+    sc, tg = Scheduler(store, hub), tg(store, hub) if tg else telegram(store, hub)
     token = token_for(home)
     @contextlib.asynccontextmanager
     async def life(app):
         if sched: sc.start()
+        if tg and sched: tg.start()
         try: yield
-        finally: sc.stop(); hub.close()
-    app = Starlette(routes=mk_routes(store, hub, token, vapid_keys(home)[0] if wp else None), middleware=[Middleware(Auth, token=token)], lifespan=life)
-    app.state.store, app.state.hub, app.state.token, app.state.sched = store, hub, token, sc
+        finally: sc.stop(); tg and tg.stop(); hub.close()
+    app = Starlette(routes=mk_routes(store, hub, token, vapid_keys(home)[0] if wp else None, sc, tg), middleware=[Middleware(Auth, token=token)], lifespan=life)
+    app.state.store, app.state.hub, app.state.token, app.state.sched, app.state.tg = store, hub, token, sc, tg
     return app

@@ -1,5 +1,5 @@
-"SQLite store for bots, threads, messages and schedules."
-import json, re, sqlite3, threading, time, uuid
+"SQLite store for bots, threads, messages, schedules, runs, tasks, secrets and settings."
+import hashlib, json, re, sqlite3, threading, time, uuid
 from pathlib import Path
 
 __all__ = ['Store', 'uid', 'parse_every', 'next_at']
@@ -11,24 +11,32 @@ create table if not exists threads(id text primary key, bot text, title text, mo
 create table if not exists subs(endpoint text primary key, data text, at real);
 create table if not exists msgs(id integer primary key, thread text, role text, text text, meta text, at real);
 create table if not exists schedules(id text primary key, bot text, thread text, prompt text, every text, next real, on_ int default 1, at real);
+create table if not exists runs(id integer primary key, schedule text, how text, at real);
+create table if not exists tasks(id text primary key, title text, body text, bot text, status text, thread text, note text, at real);
+create table if not exists secrets(bot text, name text, origin text, value blob, at real, primary key(bot, name));
+create table if not exists prefs(k text primary key, v text);
 create index if not exists msgs_thread on msgs(thread, id);
 '''
-BOT_COLS = ('name', 'emoji', 'persona', 'model', 'root', 'approve', 'web', 'max_cost', 'voice')
+BOT_COLS = ('name', 'emoji', 'persona', 'model', 'root', 'approve', 'web', 'max_cost', 'voice', 'mcp')
 #: columns added after the first release, as `(table, column, sql type)`
-ADDED = (('bots', 'voice', "text default ''"), ('threads', 'members', "text default ''"))
+ADDED = (('bots', 'voice', "text default ''"), ('threads', 'members', "text default ''"), ('bots', 'mcp', "text default ''"),
+         ('schedules', 'hook', "text default ''"), ('schedules', 'watch', "text default ''"), ('schedules', 'seen', "text default ''"))
 ROOM = ''   #: the `bot` of a room thread; its bots are in `members`
+STATUS = ('todo', 'doing', 'review', 'blocked', 'done')   #: a task's states, in board order
+HOOK, NEVER = 'hook', float(2**53)   #: the `every` of a schedule that only a webhook starts, and its next run
 
 def uid(pre=''): return pre + uuid.uuid4().hex[:10]
 
 UNITS = dict(m=60, h=3600, d=86400)
 DAYS = ('mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun')
-SPECS = '15m, 2h, 1d, daily@07:30, mon@09:00, mon,wed,fri@18:00 or once@2026-12-10 18:00'
+SPECS = '15m, 2h, 1d, daily@07:30, mon@09:00, mon,wed,fri@18:00, once@2026-12-10 18:00 or hook'
 
 def is_once(every): return str(every).strip().lower().startswith('once@')
 
 def parse_every(s):
-    "`'15m'`, `'2h'`, `'1d'` as seconds; `'daily@07:30'` or `'mon,fri@18:00'` as `(h, m, weekdays)`, Monday 0; `'once@2026-12-10 18:00'` as a float epoch; raises ValueError otherwise."
+    "`'hook'` as None; `'15m'`, `'2h'`, `'1d'` as seconds; `'daily@07:30'` or `'mon,fri@18:00'` as `(h, m, weekdays)`, Monday 0; `'once@2026-12-10 18:00'` as a float epoch; raises ValueError otherwise."
     s = str(s).strip().lower()
+    if s == HOOK: return None
     if m := re.fullmatch(r'(\d+)\s*([mhd])', s): return max(60, int(m[1]) * UNITS[m[2]])
     if m := re.fullmatch(r'once@(\d{4}-\d{2}-\d{2})[ t](\d{1,2}:\d{2})', s):
         try: t = time.strptime(f'{m[1]} {m[2]}', '%Y-%m-%d %H:%M')
@@ -43,6 +51,7 @@ def parse_every(s):
 def next_at(every, now=None):
     "The next run time after `now` for an `every` spec, in the server's local time."
     now, p = now or time.time(), parse_every(every)
+    if p is None: return NEVER
     if isinstance(p, float):
         if p <= now: raise ValueError(f'{every} is in the past; it is now {time.strftime("%Y-%m-%d %H:%M", time.localtime(now))}')
         return p
@@ -74,6 +83,7 @@ class Store:
             self.db.executescript(SCHEMA)
             for t, c, typ in ADDED:
                 if c not in {r['name'] for r in self.db.execute(f'pragma table_info({t})')}: self.db.execute(f'alter table {t} add column {c} {typ}')
+            self.db.execute("update schedules set hook=lower(hex(randomblob(16))) where hook=''")   # schedules from before webhooks
 
     def q(self, sql, *a):
         with self.lock, self.db: return self.db.execute(sql, a).fetchall()
@@ -84,6 +94,11 @@ class Store:
     def bots(self): return self.q('select * from bots order by at')
     def bot(self, id): return self.one('select * from bots where id=?', id)
     def bot_dir(self, id): return self.home/'bots'/id
+
+    def memory_path(self, id):
+        "The bot's notes: ramabana's `<cfg>/memory/<sha1 of its folder>/MEMORY.md`, as `Agent.memory_path` makes it."
+        root = str(Path(self.bot(id)['root']).expanduser().resolve())
+        return self.bot_dir(id)/'cfg'/'memory'/hashlib.sha1(root.encode()).hexdigest()[:12]/'MEMORY.md'
 
     def add_bot(self, name, emoji='🪶', persona='', model='', root='', approve='ask', web=1, max_cost=None, voice=''):
         id = re.sub(r'[^a-z0-9]+', '-', name.lower()).strip('-') or uid()
@@ -102,7 +117,8 @@ class Store:
     def del_bot(self, id):
         for t in self.threads(id): self.del_thread(t['id'])
         for r in self.rooms(): self.set_thread(r['id'], members=[b for b in json.loads(r['members'] or '[]') if b != id])
-        self.q('delete from schedules where bot=?', id)
+        for s in self.schedules(id): self.del_schedule(s['id'])
+        self.q('delete from secrets where bot=?', id)
         self.q('delete from bots where id=?', id)
 
     # threads
@@ -129,7 +145,8 @@ class Store:
         return self.thread(id)
 
     def del_thread(self, id):
-        for t in ('msgs', 'schedules'): self.q(f'delete from {t} where thread=?', id)
+        for s in self.q('select id from schedules where thread=?', id): self.del_schedule(s['id'])
+        self.q('delete from msgs where thread=?', id)
         self.q('delete from threads where id=?', id)
 
     # messages
@@ -174,15 +191,22 @@ class Store:
     def del_sub(self, endpoint): self.q('delete from subs where endpoint=?', endpoint)
 
     # schedules
-    def schedules(self, bot=None):
-        return self.q('select * from schedules where bot=? order by at', bot) if bot else self.q('select * from schedules order by at')
+    SCHED = "select s.*, (select count(*) from runs where schedule=s.id) runs, (select max(at) from runs where schedule=s.id) last from schedules s"
 
-    def add_schedule(self, bot, thread, prompt, every):
+    def schedules(self, bot=None):
+        return self.q(f'{self.SCHED} where bot=? order by at', bot) if bot else self.q(f'{self.SCHED} order by at')
+
+    def add_schedule(self, bot, thread, prompt, every, watch=''):
+        "A schedule of `prompt` in `thread`; with `watch`, a URL, it runs only when that page changed. Each gets a webhook key."
         id = uid('s_')
-        self.q('insert into schedules values(?,?,?,?,?,?,?,?)', id, bot, thread, prompt, every, next_at(every), 1, time.time())
+        self.q('insert into schedules(id,bot,thread,prompt,every,next,on_,at,hook,watch) values(?,?,?,?,?,?,?,?,?,?)',
+               id, bot, thread, prompt, every, next_at(every), 1, time.time(), uuid.uuid4().hex, watch)
         return self.schedule(id)
 
-    def schedule(self, id): return self.one('select * from schedules where id=?', id)
+    def schedule(self, id): return self.one(f'{self.SCHED} where id=?', id)
+    def set_seen(self, id, seen): self.q('update schedules set seen=? where id=?', seen, id)
+    def add_run(self, id, how): self.q('insert into runs(schedule,how,at) values(?,?,?)', id, how, time.time())
+    def runs(self, id, n=20): return self.q('select how, at from runs where schedule=? order by id desc limit ?', id, n)
 
     def set_schedule_on(self, id, on):
         "Pause or resume a schedule; resuming moves its next run on from now. A past `once@` cannot resume."
@@ -196,4 +220,26 @@ class Store:
         "Move a schedule to its next run, or delete it when it runs once."
         if is_once(every): self.del_schedule(id)
         else: self.q('update schedules set next=? where id=?', next_at(every), id)
-    def del_schedule(self, id): self.q('delete from schedules where id=?', id)
+    def del_schedule(self, id):
+        self.q('delete from runs where schedule=?', id); self.q('delete from schedules where id=?', id)
+
+    # tasks: a board you and the bots share
+    def tasks(self): return self.q('select * from tasks order by at desc')
+    def task(self, id): return self.one('select * from tasks where id=?', id)
+
+    def add_task(self, title, body='', bot='', thread=''):
+        id = uid('t_')
+        self.q('insert into tasks values(?,?,?,?,?,?,?,?)', id, title, body, bot, 'todo', thread, '', time.time())
+        return self.task(id)
+
+    def set_task(self, id, **kw):
+        if kw.get('status', 'todo') not in STATUS: raise ValueError(f"status must be one of {', '.join(STATUS)}")
+        kw = {k: v for k, v in kw.items() if k in ('title', 'body', 'bot', 'status', 'thread', 'note')}
+        if kw: self.q(f"update tasks set {', '.join(f'{k}=?' for k in kw)}, at=? where id=?", *kw.values(), time.time(), id)
+        return self.task(id)
+
+    def del_task(self, id): self.q('delete from tasks where id=?', id)
+
+    # settings
+    def pref(self, k, d=''): return (self.one('select v from prefs where k=?', k) or {}).get('v', d)
+    def set_pref(self, k, v): self.q('insert or replace into prefs values(?,?)', k, v)

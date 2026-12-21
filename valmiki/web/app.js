@@ -17,6 +17,7 @@ const I = {
   lock: '<rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5M12 14.5v2"/>',
   bot: '<rect x="4.5" y="8" width="15" height="11" rx="3.5"/><path d="M12 8V4.5M9.5 13h0M14.5 13h0"/><circle cx="12" cy="4" r="1"/>',
   room: '<circle cx="9" cy="9" r="3.2"/><circle cx="17" cy="10" r="2.5"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0M15 19a4 4 0 0 1 6 -3.5"/>',
+  tasks: '<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/>',
 };
 const ico = n => { const e = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); e.setAttribute('viewBox', '0 0 24 24'); e.setAttribute('aria-hidden', 'true'); e.setAttribute('class', 'i'); e.innerHTML = I[n]; return e; };
 const store = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
@@ -166,6 +167,7 @@ function row(m) {
   if (m.role === 'error') return h('div', { className: 'msg error', textContent: '⚠ ' + m.text });
   if (m.role === 'ask') return askCard({ ...m.meta, bot: m.meta.bot });
   if (m.role === 'tool') { const e = toolRow(m.text, m.meta.call, m.meta.nested, m.meta.bot); setArgs(e, m.meta.args); if (m.meta.done) done(e, m.meta.result); return e; }
+  if (m.role === 'secret') return secretCard({ ...m.meta, purpose: m.text, msg: m.id });
   return h('div');
 }
 
@@ -182,7 +184,24 @@ function toolRow(name, id, nested, bot) {
   return e;
 }
 function setArgs(e, args) { if (!args) return; e.querySelector('.brief').textContent = ' ' + brief(args); e.querySelector('.args').textContent = args; }
-function done(e, res) { e.classList.replace('run', 'done'); e.querySelector('.res').textContent = rel(res || ''); }
+function done(e, res) {
+  e.classList.replace('run', 'done'); e.querySelector('.res').textContent = rel(res || '');
+  const pg = /^saved (\/p\/[\w-]+\/[\w-]+)$/.exec(res || '');   // save_page's result: a link to open the page
+  if (pg && !e.querySelector('.page-link')) e.querySelector('summary').append(h('a', { className: 'page-link', href: pg[1], target: '_blank', rel: 'noopener', textContent: '↗ Open page', onclick: ev => ev.stopPropagation() }));
+}
+
+// A bot asks for a key: the value goes to the server once and never back to the chat or the model.
+function secretCard(s) {
+  const b = botOf(s.bot), v = h('input', { type: 'password', autocomplete: 'off', placeholder: s.name, ariaLabel: s.name });
+  const e = h('div', { className: 'ask secret' + (s.saved ? ' answered' : '') },
+    h('div', { className: 'ask-head' }, h('span', { className: 'ask-ico' }, ico('lock')), h('div', {}, h('small', { textContent: `${b?.name || 'Bot'} asks for a secret` }), h('b', { textContent: s.name }))),
+    h('div', { className: 'ask-sum', textContent: `${s.purpose} It is sent only to ${s.origin}.` }));
+  e.append(s.saved ? h('div', { className: 'verdict ok', textContent: '✓ Saved' }) : h('form', { className: 'btns', onsubmit: async ev => {
+    ev.preventDefault();
+    try { await post(`/bots/${s.bot}/secrets`, { name: s.name, origin: s.origin, value: v.value, msg: s.msg }); e.replaceWith(secretCard({ ...s, saved: true })); } catch (x) { alert(x.message); }
+  } }, v, h('button', { className: 'yes', textContent: 'Save' })));
+  return e;
+}
 
 function askCard(a) {
   const answered = a.event === 'answered' || a.answer != null, b = botOf(a.bot);
@@ -220,6 +239,7 @@ function setBusy(b) {
 
 // ---------- events ----------
 function onEvent(e) {
+  if (e.type === 'TASKS' && $('#sheet').open && $('#sheet-body').dataset.k === 'tasks') tasksSheet();
   if (['BOTS', 'THREAD', 'BUSY'].includes(e.type) && (!S.thread || matchMedia('(min-width: 1100px)').matches)) { clearTimeout(S.homeT); S.homeT = setTimeout(loadHome, 250); }
   if (!S.thread || e.thread !== S.thread.id) return;
   const bot = e.bot || S.bot?.id;
@@ -235,6 +255,7 @@ function onEvent(e) {
     case 'TOOL_CALL_ARGS': S.tools[e.toolCallId] && setArgs(S.tools[e.toolCallId], e.delta); break;
     case 'TOOL_CALL_RESULT': S.tools[e.toolCallId] && done(S.tools[e.toolCallId], e.content); break;
     case 'CUSTOM': if (e.name === 'ask') { const old = S.asks[e.value.id], card = askCard({ ...e.value, bot }); old ? old.replaceWith(card) : add(card); if (e.value.event === 'raised') { buzz(); Call.asked(); } } break;
+    case 'SECRET': add(secretCard({ ...e, msg: e.id })); buzz(); break;
     case 'RUN_ERROR': err(e.message); break;
   }
 }
@@ -392,7 +413,7 @@ async function dictate() {
 }
 
 // ---------- sheets ----------
-function sheet(...kids) { $('#sheet-body').replaceChildren(...kids.flat().filter(k => k != null)); if (!$('#sheet').open) $('#sheet').showModal(); }
+function sheet(...kids) { delete $('#sheet-body').dataset.k; $('#sheet-body').replaceChildren(...kids.flat().filter(k => k != null)); if (!$('#sheet').open) $('#sheet').showModal(); }
 const close = () => $('#sheet').close();
 const field = (label, input, hint) => h('label', {}, h('span', { className: 'lbl', textContent: label }), input, hint ? h('small', { className: 'hint', textContent: hint }) : null);
 const acts = (...b) => h('div', { className: 'acts' }, ...b);
@@ -401,8 +422,12 @@ const toggle = (label, on, onchange, hint) => h('label', { className: 'switch' }
 
 async function chatSheet() {
   if (S.room) return roomSheet(S.thread);
-  const ts = await api(`/bots/${S.bot.id}/threads`);
-  sheet(h('h2', {}, av(S.bot, false, 'mini'), S.bot.name), h('div', { className: 'lbl', textContent: 'Chats' }),
+  const [ts, pages] = await Promise.all([api(`/bots/${S.bot.id}/threads`), api(`/bots/${S.bot.id}/pages`)]);
+  sheet(h('h2', {}, av(S.bot, false, 'mini'), S.bot.name),
+    pages.length ? h('div', { className: 'lbl', textContent: 'Pages' }) : null,
+    pages.length ? h('ul', { className: 'sheet-list' }, pages.map(pg => h('li', { onclick: () => open(`/p/${S.bot.id}/${pg}`, '_blank') }, h('span', { className: 'grow', textContent: pg.replace(/-/g, ' ') }),
+      h('button', { type: 'button', className: 'icon sm', title: 'Delete page', ariaLabel: 'Delete page', onclick: async ev => { ev.stopPropagation(); if (confirm('Delete this page?')) { await api(`/p/${S.bot.id}/${pg}`, { method: 'DELETE' }); chatSheet(); } } }, ico('trash'))))) : null,
+    h('div', { className: 'lbl', textContent: 'Chats' }),
     h('ul', { className: 'sheet-list' }, ts.map(t => h('li', { className: t.id === S.thread.id ? 'cur' : '', onclick: () => { close(); openThread(t.id); } },
       t.busy ? h('i', { className: 'pulse' }) : null, h('span', { className: 'grow', textContent: t.title }), h('small', { className: 'li-meta', textContent: ago(t.at) }),
       h('button', { type: 'button', className: 'icon sm', title: 'Delete chat', ariaLabel: 'Delete chat', onclick: async ev => { ev.stopPropagation(); if (confirm('Delete this chat?')) { await api(`/threads/${t.id}`, { method: 'DELETE' }); t.id === S.thread.id ? (close(), openBot(S.bot.id)) : chatSheet(); } } }, ico('trash'))))),
@@ -432,14 +457,15 @@ async function botSheet(b) {
     persona: h('textarea', { value: b.persona, rows: 5, placeholder: 'You are Ops. You watch the servers and…' }),
     model: h('input', { value: b.model, list: 'models', placeholder: 'default: Claude Opus 5.6' }),
     root: h('input', { value: b.root, placeholder: 'its own folder under ~/.valmiki' }),
-    approve: h('select', {}, ['ask', 'edits', 'auto'].map(v => h('option', { value: v, textContent: { ask: 'Ask before every action', edits: 'File edits run, the rest ask', auto: 'Run everything' }[v], selected: v === b.approve }))),
+    approve: h('select', {}, ['ask', 'edits', 'judge', 'auto'].map(v => h('option', { value: v, textContent: { ask: 'Ask before every action', edits: 'File edits run, the rest ask', judge: 'A small model allows what fits your ask', auto: 'Run everything' }[v], selected: v === b.approve }))),
+    mcp: h('textarea', { value: b.mcp || '', rows: 3, className: 'mono', placeholder: '{"github": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"]}}' }),
     voice: h('select', {}, h('option', { value: '', textContent: 'Default' }), voiceInfo.voices.map(v => h('option', { value: v, textContent: v, selected: v === b.voice }))),
     web: b.web,
   };
   const save = async () => {
-    const body = { name: f.name.value.trim(), emoji: f.emoji.value.trim(), persona: f.persona.value, model: f.model.value.trim(), approve: f.approve.value, web: f.web ? 1 : 0, voice: f.voice.value, ...(f.root.value.trim() ? { root: f.root.value.trim() } : {}) };
+    const body = { name: f.name.value.trim(), emoji: f.emoji.value.trim(), persona: f.persona.value, model: f.model.value.trim(), approve: f.approve.value, web: f.web ? 1 : 0, voice: f.voice.value, mcp: f.mcp.value.trim(), ...(f.root.value.trim() ? { root: f.root.value.trim() } : {}) };
     if (!body.name) return alert('A bot needs a name');
-    const r = isNew ? await post('/bots', body) : await api(`/bots/${b.id}`, { method: 'PATCH', body });
+    let r; try { r = isNew ? await post('/bots', body) : await api(`/bots/${b.id}`, { method: 'PATCH', body }); } catch (e) { return alert(e.message); }
     close(); await loadHome();
     if (isNew) openBot(r.id); else if (S.thread) openThread(S.thread.id);
   };
@@ -448,8 +474,43 @@ async function botSheet(b) {
     field('Model', f.model), field('Folder it works in', f.root), field('Approvals', f.approve),
     voiceInfo.tts ? field('Voice', f.voice, `Spoken by ${voiceInfo.tts}.`) : null,
     toggle('Web tools', !!b.web, v => f.web = v, 'Search and read the web.'),
+    field('MCP servers', f.mcp, 'JSON: a name for each server, with a command and args, or a url.'),
+    isNew ? null : acts(btn('Memory…', () => memorySheet(b)), btn('Secrets…', () => secretsSheet(b))),
     acts(isNew ? null : btn('Delete', async () => { if (confirm(`Delete ${b.name} and its chats?`)) { await api(`/bots/${b.id}`, { method: 'DELETE' }); close(); home(); } }, 'danger'),
       btn('Cancel', close), btn(isNew ? 'Create' : 'Save', save, 'primary')));
+}
+
+async function memorySheet(b) {
+  const t = h('textarea', { value: (await api(`/bots/${b.id}/memory`)).text, rows: 14, className: 'mono', placeholder: 'Nothing remembered yet.' });
+  sheet(h('h2', { textContent: `${b.emoji} ${b.name} remembers` }), field('Notes', t, 'One fact per line. Edit or delete lines; the bot reads this every turn.'),
+    acts(btn('Download', () => h('a', { href: URL.createObjectURL(new Blob([t.value])), download: `${b.id}-memory.md` }).click()), btn('Cancel', close),
+      btn('Save', async () => { await api(`/bots/${b.id}/memory`, { method: 'PUT', body: { text: t.value } }); close(); }, 'primary')));
+}
+
+async function secretsSheet(b) {
+  const ss = await api(`/bots/${b.id}/secrets`);
+  sheet(h('h2', { textContent: `${b.emoji} ${b.name} secrets` }),
+    h('ul', { className: 'sheet-list' }, ss.length ? ss.map(s => h('li', {}, h('span', { className: 'grow' }, h('b', { textContent: s.name }), h('br'), h('small', { textContent: s.origin })),
+      h('button', { type: 'button', className: 'icon sm', title: 'Delete secret', ariaLabel: 'Delete secret', onclick: async () => { await api(`/bots/${b.id}/secrets/${s.name}`, { method: 'DELETE' }); secretsSheet(b); } }, ico('trash'))))
+      : h('li', { className: 'muted none', textContent: 'None. A bot asks for one on a card when it needs it.' })),
+    acts(btn('Close', close)));
+}
+
+const STATUS = { todo: 'To do', doing: 'In progress', review: 'In review', blocked: 'Blocked', done: 'Done' };
+async function tasksSheet() {
+  const ts = await api('/tasks'), owner = (v = '') => h('select', {}, h('option', { value: '', textContent: 'Me' }), S.bots.map(b => h('option', { value: b.id, textContent: `${b.emoji} ${b.name}`, selected: b.id === v })));
+  const title = h('input', { placeholder: 'e.g. Draft the Q1 plan' }), body = h('textarea', { rows: 2, placeholder: 'Details' }), who = owner();
+  const patch = (t, d) => api(`/tasks/${t.id}`, { method: 'PATCH', body: d }).then(tasksSheet, e => alert(e.message));
+  const li = t => h('li', { onclick: () => { if (t.thread) { close(); openThread(t.thread); } } },
+    h('span', { className: 'grow' }, h('b', { textContent: t.title }), h('br'), h('small', { textContent: [botOf(t.bot)?.name || 'You', t.note].filter(Boolean).join(' · ') })),
+    h('select', { ariaLabel: 'Status', onclick: ev => ev.stopPropagation(), onchange: ev => patch(t, { status: ev.target.value }) }, Object.entries(STATUS).map(([v, l]) => h('option', { value: v, textContent: l, selected: v === t.status }))),
+    h('button', { type: 'button', className: 'icon sm', title: 'Delete task', ariaLabel: 'Delete task', onclick: async ev => { ev.stopPropagation(); await api(`/tasks/${t.id}`, { method: 'DELETE' }); tasksSheet(); } }, ico('trash')));
+  sheet(h('h2', { textContent: 'Tasks' }),
+    ...Object.entries(STATUS).filter(([v]) => ts.some(t => t.status === v)).flatMap(([v, l]) => [h('div', { className: 'lbl', textContent: l }), h('ul', { className: 'sheet-list' }, ts.filter(t => t.status === v).map(li))]),
+    ts.length ? null : h('p', { className: 'muted', textContent: 'No tasks yet. Pick a bot as owner and it starts at once.' }),
+    field('New task', title), body, field('Owner', who),
+    acts(btn('Close', close), btn('Add', async () => { try { await post('/tasks', { title: title.value, body: body.value, bot: who.value }); tasksSheet(); } catch (e) { alert(e.message); } }, 'primary')));
+  $('#sheet-body').dataset.k = 'tasks';
 }
 
 async function roomSheet(r) {
@@ -479,16 +540,21 @@ function newSheet() {
 
 async function schedSheet(bot) {
   const ss = await api('/schedules' + (bot ? `?bot=${bot}` : '')), name = id => botOf(id)?.name || id;
-  const prompt = h('input', { placeholder: 'e.g. summarise new GitHub issues' }), every = h('input', { placeholder: '2h, daily@07:30, mon,fri@09:00 or once@2026-12-24 09:00' });
+  const prompt = h('input', { placeholder: 'e.g. summarise new GitHub issues' }), every = h('input', { placeholder: '2h, daily@07:30, mon,fri@09:00, once@2026-12-24 09:00 or hook' });
+  const watch = h('input', { type: 'url', placeholder: 'https://example.com/pricing' });
+  const when = s => !s.on_ ? 'paused' : s.every === 'hook' ? 'webhook' : new Date(s.next * 1000).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
+  const copyHook = s => navigator.clipboard.writeText(`${location.origin}/hook/${s.id}?k=${s.hook}`).then(() => alert('Webhook URL copied. POST to it to run this schedule.'), () => prompt.value = `${location.origin}/hook/${s.id}?k=${s.hook}`);
   sheet(h('h2', { textContent: bot ? `Schedules · ${name(bot)}` : 'Schedules' }),
     h('ul', { className: 'sheet-list' }, ss.length ? ss.map(s => h('li', { onclick: () => { close(); openThread(s.thread); } },
-      h('span', { className: 'grow' }, h('b', { textContent: `${bot ? '' : (botOf(s.bot)?.emoji || '') + ' ' + name(s.bot) + ' · '}${s.every}` }), h('br'), h('small', { textContent: s.prompt })),
-      h('small', { className: 'li-meta', textContent: s.on_ ? new Date(s.next * 1000).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : 'paused' }),
+      h('span', { className: 'grow' }, h('b', { textContent: `${bot ? '' : (botOf(s.bot)?.emoji || '') + ' ' + name(s.bot) + ' · '}${s.every}${s.watch ? ' · watches a page' : ''}` }), h('br'),
+        h('small', { textContent: s.prompt }), h('br'), h('small', { className: 'muted', textContent: s.runs ? `${s.runs} run${s.runs > 1 ? 's' : ''}, last ${ago(s.last)} ago` : 'no runs yet' })),
+      h('small', { className: 'li-meta', textContent: when(s) }),
+      h('button', { type: 'button', className: 'icon sm', title: 'Copy webhook URL', ariaLabel: 'Copy webhook URL', textContent: '⚓', onclick: ev => { ev.stopPropagation(); copyHook(s); } }),
       h('input', { type: 'checkbox', role: 'switch', checked: !!s.on_, title: s.on_ ? 'Pause' : 'Resume', ariaLabel: s.on_ ? 'Pause schedule' : 'Resume schedule', onclick: ev => ev.stopPropagation(),
         onchange: async ev => { try { await api(`/schedules/${s.id}`, { method: 'PATCH', body: { on: ev.target.checked } }); } catch (e) { alert(e.message); } schedSheet(bot); } }),
       h('button', { type: 'button', className: 'icon sm', title: 'Delete schedule', ariaLabel: 'Delete schedule', onclick: async ev => { ev.stopPropagation(); await api(`/schedules/${s.id}`, { method: 'DELETE' }); schedSheet(bot); } }, ico('trash')))) : h('li', { className: 'muted none', textContent: 'None yet. Ask a bot to remind you, or add one here.' })),
-    bot ? field('Prompt', prompt) : null, bot ? field('Every', every) : null,
-    acts(btn('Close', close), bot ? btn('Add', async () => { try { await post('/schedules', { bot, prompt: prompt.value, every: every.value, thread: S.thread?.id }); schedSheet(bot); } catch (e) { alert(e.message); } }, 'primary') : null));
+    bot ? field('Prompt', prompt) : null, bot ? field('Every', every, 'hook runs only when its webhook is called.') : null, bot ? field('Watch a page', watch, 'Optional. Runs only when this page changed.') : null,
+    acts(btn('Close', close), bot ? btn('Add', async () => { try { await post('/schedules', { bot, prompt: prompt.value, every: every.value, watch: watch.value.trim(), thread: S.thread?.id }); schedSheet(bot); } catch (e) { alert(e.message); } }, 'primary') : null));
 }
 
 // ---------- settings: voice, notifications, theme ----------
@@ -511,7 +577,7 @@ async function setPush(on) {
 function theme(v) { v === 'auto' ? document.documentElement.removeAttribute('data-theme') : document.documentElement.dataset.theme = v; store.set('vk.theme', v); }
 
 async function settingsSheet() {
-  const ps = await pushState().catch(() => 'unsupported');
+  const [ps, tg] = await Promise.all([pushState().catch(() => 'unsupported'), api('/telegram').catch(() => ({}))]);
   const why = { unsupported: 'Needs HTTPS and an installed app (on iOS, Add to Home Screen first).', 'off-server': 'Install valmiki[push] on the server.' }[ps];
   const th = h('select', { onchange: e => theme(e.target.value) }, ['auto', 'light', 'dark'].map(v => h('option', { value: v, textContent: v[0].toUpperCase() + v.slice(1), selected: v === store.get('vk.theme', 'auto') })));
   sheet(h('h2', { textContent: 'Settings' }),
@@ -520,6 +586,8 @@ async function settingsSheet() {
     ps === 'on' || ps === 'off' ? toggle('Notifications', ps === 'on', async v => { try { await setPush(v); } catch (e) { alert(e.message); settingsSheet(); } }, 'When a bot asks for approval or finishes while the app is closed.')
       : h('div', { className: 'muted' }, h('b', { textContent: 'Notifications · ' }), why),
     field('Theme', th),
+    tg.on ? h('div', { className: 'muted' }, h('b', { textContent: 'Telegram · ' }), tg.linked ? 'linked. ' : 'not linked. ',
+      tg.linked ? btn('Unlink', async () => { await api('/telegram/link', { method: 'DELETE' }); settingsSheet(); }) : btn('Link Telegram', async () => { const { code } = await post('/telegram/link'); alert(`Send ${code} to your valmiki bot in Telegram within 10 minutes.`); })) : null,
     acts(btn('Unpair this device', async () => { if (confirm('Unpair this device?')) { await post('/unpair').catch(() => {}); location.reload(); } }, 'danger'), btn('Done', close, 'primary')));
 }
 
@@ -551,6 +619,7 @@ $('#hangup').onclick = Call.end;
 $('#add-bot').onclick = newSheet;
 $('#sched-all').onclick = () => schedSheet();
 $('#settings').onclick = settingsSheet;
+$('#tasks-btn').onclick = tasksSheet;
 $('#composer').onsubmit = send;
 $('#input').oninput = grow;
 $('#input').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !matchMedia('(pointer: coarse)').matches) send(e); };

@@ -2,6 +2,7 @@
 import asyncio, base64, binascii, re, threading, time
 from collections import OrderedDict
 from .store import next_at
+from .tools import extra_tools, judge
 
 __all__ = ['OPUS', 'turn_model', 'Bus', 'Hub', 'mk_bot_agent', 'bot_tools', 'Persist', 'decode_image', 'mentions', 'room_prompt', 'route_prompt']
 
@@ -36,9 +37,11 @@ def turn_model(bot):
 def mk_bot_agent(bot, session, cfg):
     "A ramabana agent for `bot` in `session`: the bot's folder, model, persona and approval mode; asks wait for a page."
     from ramabana.agent import mk_agent
-    a, _ = mk_agent([bot['root']], model=turn_model(bot), approve=bot['approve'] or 'ask', cfg=cfg, session_id=session,
+    judged = bot['approve'] == 'judge'
+    a, _ = mk_agent([bot['root']], model=turn_model(bot), approve='ask' if judged else bot['approve'] or 'ask', cfg=cfg, session_id=session,
                     extra_sp=bot['persona'] or '', web=bool(bot['web']), python='off', no_listener='wait', timeout=None,
                     max_cost=bot['max_cost'], beat=False, history_name='valmiki')
+    if judged: a.approvals.policy = judge(a)
     try: a.resume_session(session)
     except (KeyError, RuntimeError): pass
     return a
@@ -46,13 +49,15 @@ def mk_bot_agent(bot, session, cfg):
 def bot_tools(store, agent, bot, thread):
     "Tools that let a bot schedule its own work in this chat."
     def schedule_task(prompt: str, # the instruction to run each time, written to yourself
-                      every: str,  # 15m, 2h, 1d, daily@07:30, mon@09:00, mon,wed,fri@18:00, or once@2026-12-10 18:00 for a one-time reminder; the server's local time
+                      every: str,  # 15m, 2h, 1d, daily@07:30, mon@09:00, mon,wed,fri@18:00, once@2026-12-10 18:00 for a one-time reminder, or hook to run only from its webhook; the server's local time
+                      watch: str = '', # a URL: run only when that page changed since the last check
                       ) -> str:
-        "Run `prompt` in this chat on a schedule, as a new turn each time; a `once@` schedule runs one time and is then removed. Returns the schedule id."
+        "Run `prompt` in this chat on a schedule, as a new turn each time; a `once@` schedule runs one time and is then removed. Every schedule also gets a webhook. Returns the schedule id."
         try: next_at(every)
         except ValueError as e: return str(e)
-        if not agent.approvals.request('schedule_task', {'prompt': prompt, 'every': every}, force=True): return 'refused'
-        return f"scheduled {store.add_schedule(bot['id'], thread, prompt, every)['id']}"
+        if watch and not watch.startswith(('http://', 'https://')): return 'watch must be an http or https URL'
+        if not agent.approvals.request('schedule_task', {'prompt': prompt, 'every': every, 'watch': watch}, force=True): return 'refused'
+        return f"scheduled {store.add_schedule(bot['id'], thread, prompt, every, watch)['id']}"
     def list_schedules() -> str:
         "This bot's schedules: id, every, prompt."
         return '\n'.join(sched_line(s) for s in store.schedules(bot['id'])) or 'none'
@@ -123,8 +128,8 @@ class Persist:
 
 class Hub:
     "Owns one agent per bot per live chat, runs turns in worker threads, and publishes every event on `bus`."
-    def __init__(self, store, mk=mk_bot_agent, notify=None):
-        self.store, self.mk, self.notify, self.bus = store, mk, notify or (lambda *a: None), Bus()
+    def __init__(self, store, mk=mk_bot_agent, notify=None, fernet=None):
+        self.store, self.mk, self.notify, self.bus, self.fernet, self.taps = store, mk, notify or (lambda *a: None), Bus(), fernet, []   # taps: `fn(thread, text)` for replies and asks
         self.live, self.runs, self.cur, self.lock = OrderedDict(), {}, {}, threading.RLock()
         self.pending, self.stopped = {}, set()   # messages no turn has read yet; chats whose turn the user stopped
 
@@ -144,7 +149,7 @@ class Hub:
             b = self.store.bot(bot)
             a = self.mk(b, k, self.store.bot_dir(bot)/'cfg')
             if th['model'] and not room: a.set_model(th['model'])
-            for f in bot_tools(self.store, a, b, thread): a.add_tool(f)
+            for f in (*bot_tools(self.store, a, b, thread), *extra_tools(self.store, self, a, b, thread, self.fernet)): a.add_tool(f)
             self.live[k] = a
             self._trim()
             return a
@@ -211,6 +216,7 @@ class Hub:
             left = self._unread(thread, self.cur.pop(thread, None))
             if left and self.store.thread(thread): return self._start(thread, '\n\n'.join(t for t, _ in left), [i for _, im in left for i in im])
         self.pub(thread, type='BUSY', busy=False)
+        self._tap(thread, err or last or 'done')
         if not self.bus.subs: self._tell(thread, err or last[:300] or 'done')
 
     def _chat(self, thread, text, images, to): return self._run(thread, None, text, images)
@@ -220,11 +226,13 @@ class Hub:
         a = self.agent(thread, bot)
         with self.lock: self.cur[thread] = a
         keep, err, tag = Persist(self.store, thread, bot or ''), '', {'bot': bot} if bot else {}
+        a.vk_ask = prompt   # what the auto-approval judge checks each call against
         if bot: self.pub(thread, type='SPEAKER', bot=bot)
         for e in a.events(a.compose(prompt, image=images or None)):
             keep(e)
             self.pub(thread, **e, **tag)
-            if e['type'] == 'CUSTOM' and e.get('name') == 'ask' and e['value']['event'] == 'raised': self._tell(thread, f"asks: {e['value']['summary']}", bot)
+            if e['type'] == 'CUSTOM' and e.get('name') == 'ask' and e['value']['event'] == 'raised':
+                self._tell(thread, f"asks: {e['value']['summary']}", bot); self._tap(thread, f"🔒 asks to run {e['value']['summary']}. Reply yes or no.")
             if e['type'] == 'RUN_ERROR': err = e.get('message', '')
         with self.lock: self.pending.setdefault(thread, []).extend((t, []) for t in a.leftovers())   # a room's next bot uses another agent
         return keep.last, err
@@ -252,6 +260,19 @@ class Hub:
             nxt = [m for m in mentions(last, bots) if m != b and m not in queue]
             if nxt and hops < MAX_HOPS: hops += 1; queue += nxt
         return last, err
+
+    def _tap(self, thread, text):
+        for t in self.taps:
+            try: t(thread, text)
+            except Exception as e: print('valmiki tap:', e)
+
+    def assign(self, task):
+        "Start the task's owner on it in a chat of its own, and mark it doing."
+        t = self.store.task(task)
+        th = t['thread'] or self.store.add_thread(t['bot'], f"📋 {t['title'][:56]}")['id']
+        self.store.set_task(task, status='doing', thread=th)
+        self.send(th, f"📋 Task {task}: {t['title']}\n\n{t['body']}\n\nWork on it. When it is done or stuck, call update_task with review, done or blocked and a one-line note.")
+        return th
 
     def _tell(self, thread, text, bot=None):
         th = self.store.thread(thread)
