@@ -2122,20 +2122,23 @@ wheels = [
 
 [[package]]
 name = "valmiki"
-version = "0.1.1"
+version = "0.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
+    { name = "cryptography" },
     { name = "ramabana" },
     { name = "starlette" },
+    { name = "truststore" },
     { name = "uvicorn" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e3/81/e97d7070bcfdc9eac0a969b253bc8b0129b35b2742523fa77c24cc33d3b9/valmiki-0.1.1.tar.gz", hash = "sha256:cf21de1b6cbd2609953cff8b71bf8f78c53b60be83290a3138fa2a8bff7d002e", size = 357300, upload-time = "2026-12-10T00:12:30.08Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/8b/16/410dbcae45ae592090a2a5a6d715e1a757245c4280e1d434c14253c810b2/valmiki-0.2.0.tar.gz", hash = "sha256:ad05bd0da58596376354dbf718554e783367c1cdefa9b0f1a236eaa9f63d74be", size = 405633, upload-time = "2026-12-21T23:40:33.55Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/69/95/e83bd09e08785f933238991efc2f6363c90efc60865f8d7b1e0339c14281/valmiki-0.1.1-py3-none-any.whl", hash = "sha256:a75d78bef5cf824254c7d179d759c7c6b61ee6d8259a016cc4bb8c4af9d2173c", size = 49316, upload-time = "2026-12-10T00:12:28.258Z" },
+    { url = "https://files.pythonhosted.org/packages/b3/41/a62329e1772091b0ec2dd8891518f5d435872c591678864d31fb03a7beac/valmiki-0.2.0-py3-none-any.whl", hash = "sha256:c63f68526f59ec8401d0e5c2b9f81045d31f47d09b1373d68186af86453ae2be", size = 90595, upload-time = "2026-12-21T23:40:31.862Z" },
 ]
 
 [package.optional-dependencies]
 all = [
+    { name = "mcp" },
     { name = "pywebpush" },
     { name = "ramabana", extra = ["search"] },
     { name = "segno" },
@@ -2150,7 +2153,7 @@ dependencies = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "valmiki", extras = ["all"], specifier = "==0.1.1" }]
+requires-dist = [{ name = "valmiki", extras = ["all"], specifier = "==0.2.0" }]
 
 [[package]]
 name = "varga"
