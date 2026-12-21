@@ -321,8 +321,8 @@ svg.i { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor;
 /* ---------- call: listens, sends, speaks ---------- */
 #call { flex: none; position: relative; z-index: 5; display: grid; grid-template-columns: auto 1fr auto; grid-template-areas: "ring who hang" "ring state hang";
   align-items: center; column-gap: 14px; padding: 16px max(16px, env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
-  color: var(--on-accent); border-radius: var(--r-xl) var(--r-xl) 0 0;
-  background: radial-gradient(120% 90% at 50% 0%, var(--accent), color-mix(in srgb, var(--accent) 45%, #0d1117) 70%); box-shadow: 0 -12px 36px rgb(0 0 0 / .2); animation: up .35s var(--ease) both; }
+  color: #fff; border-radius: var(--r-xl) var(--r-xl) 0 0;
+  background: radial-gradient(120% 90% at 50% 0%, color-mix(in srgb, var(--accent) 60%, #0d1117), color-mix(in srgb, var(--accent) 30%, #0d1117) 70%); box-shadow: 0 -12px 36px rgb(0 0 0 / .2); animation: up .35s var(--ease) both; }
 .call-ring { grid-area: ring; position: relative; width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; background: rgb(255 255 255 / .14); }
 .call-ring span { width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .3s; }
 .call-ring::before, .call-ring::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid rgb(255 255 255 / .5); opacity: 0; }
@@ -336,8 +336,8 @@ svg.i { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor;
 #call:not([hidden]) + #composer { display: none; }
 #call-who { grid-area: who; align-self: end; font-weight: 650; font-size: 1.05rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #call-state { grid-area: state; align-self: start; opacity: .85; min-height: 1.4em; overflow-wrap: anywhere; font-size: .9rem; }
-#hangup { grid-area: hang; width: 56px; height: 56px; border-radius: 50%; border: 0; display: grid; place-items: center; background: var(--bad); color: #fff;
-  box-shadow: 0 6px 18px color-mix(in srgb, var(--bad) 40%, transparent); }
+#hangup { grid-area: hang; width: 56px; height: 56px; border-radius: 50%; border: 0; display: grid; place-items: center; background: #cf222e; color: #fff;
+  box-shadow: 0 6px 18px rgb(207 34 46 / .4); }
 #hangup svg.i { width: 28px; height: 28px; fill: currentColor; stroke-width: 1.2; }
 #hangup:focus-visible { outline-color: #fff; }
 
