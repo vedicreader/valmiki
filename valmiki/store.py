@@ -198,7 +198,7 @@ class Store:
 
     def add_schedule(self, bot, thread, prompt, every, watch=''):
         "A schedule of `prompt` in `thread`; with `watch`, a URL, it runs only when that page changed. Each gets a webhook key."
-        id = uid('s_')
+        id, every = uid('s_'), str(every).strip().lower()
         self.q('insert into schedules(id,bot,thread,prompt,every,next,on_,at,hook,watch) values(?,?,?,?,?,?,?,?,?,?)',
                id, bot, thread, prompt, every, next_at(every), 1, time.time(), uuid.uuid4().hex, watch)
         return self.schedule(id)

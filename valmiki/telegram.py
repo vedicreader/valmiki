@@ -1,5 +1,5 @@
 "Telegram as another way in: one linked Telegram chat talks to one valmiki chat and gets its replies and asks."
-import json, os, secrets, threading, time, urllib.request
+import json, os, re, secrets, threading, time, urllib.request
 
 __all__ = ['Telegram', 'telegram']
 
@@ -39,7 +39,7 @@ class Telegram:
             if code and text.split()[-1:] == [code] and time.time() < float(until):
                 self.store.set_pref('tg.chat', chat); self.store.set_pref('tg.code', '')
                 return self.send(chat, 'Linked. Your messages here now go to valmiki.')
-            if code: self.store.set_pref('tg.code', '')   # any wrong try from an unlinked chat spends the code
+            if code and re.search(r'\d{6}', text): self.store.set_pref('tg.code', '')   # a wrong guess spends the code; /start does not
             return self.send(chat, 'Open valmiki, Settings, Link Telegram, and send the code here.')
         th = self.thread()
         if (w := self.hub.waiting(th)) and text.lower() in YES | NO: return self.hub.answer(th, w[0]['id'], text.lower() in YES, 'from Telegram')

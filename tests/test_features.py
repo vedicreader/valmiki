@@ -42,7 +42,8 @@ def test_a_webhook_and_a_watched_page_start_runs_that_are_logged(env):
     app, c, bes = env
     st, hub = paired(app, c)
     th = st.add_thread('valmiki')['id']
-    s = c.post('/api/schedules', json={'bot': 'valmiki', 'thread': th, 'prompt': 'triage the build', 'every': 'hook'}).json()
+    s = c.post('/api/schedules', json={'bot': 'valmiki', 'thread': th, 'prompt': 'triage the build', 'every': ' Hook '}).json()
+    assert s['every'] == 'hook'
     assert not st.due(time.time() + 10**9), 'a hook schedule never runs on time'
     assert c.post(f"/hook/{s['id']}?k=wrong", content='x').status_code == 404
     turn(app, bes, th, Step('Build 41 failed on lint.'))
@@ -79,7 +80,8 @@ def test_telegram_links_by_code_then_chats_and_answers_asks(env):
     out = []
     tg = Telegram(st, hub, 'tok', send=lambda chat, text: out.append((chat, text)))
     tg.on(99, 'hi'); assert 'Link Telegram' in out[-1][1] and not st.pref('tg.chat')
-    tg.link_code(); tg.on(7, 'code 123456'); assert not st.pref('tg.code'), 'any wrong try spends the code'
+    tg.link_code(); tg.on(7, '/start'); assert st.pref('tg.code'), 'Start leaves the code'
+    tg.on(7, 'code 123456'); assert not st.pref('tg.code'), 'a wrong guess spends it'
     tg.on(99, tg.link_code()); assert st.pref('tg.chat') == '99'
     th = tg.thread()
     turn(app, bes, th, Step(tool=('schedule_task', {'prompt': 'stand-up', 'every': 'daily@09:00'})), Step('Every day at 9.'))
