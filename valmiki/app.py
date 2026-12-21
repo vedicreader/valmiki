@@ -7,7 +7,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
-from .hub import Hub, decode_image
+from .hub import OPUS, Hub, decode_image
 from .sched import Scheduler
 from .seeds import seed
 from .store import Store, next_at
@@ -177,8 +177,9 @@ def mk_routes(store, hub, token, push_key=None):
 
     async def models(req):
         from ramabana.core import available_models
-        try: return ok(await asyncio.to_thread(available_models, False, 3600))
+        try: rows = await asyncio.to_thread(available_models, False, 3600)
         except Exception as e: return err(str(e), 500)
+        return ok(rows if any(r['value'] == OPUS for r in rows) else [{'value': OPUS, 'label': 'claude-opus-5-6', 'provider': 'claude', 'source': 'Claude Code', 'name': 'Claude Opus 5.6'}, *rows])
 
     def voice_info(req): return ok({'tts': voice.tts_provider(), 'stt': voice.stt_provider(), 'voices': voice.VOICES})
 

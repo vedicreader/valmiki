@@ -257,3 +257,16 @@ def test_a_busy_room_refuses_a_members_change_without_renaming(env):
     try: assert c.patch(f'/api/threads/{room}', json={'title': 'New', 'members': ['scout']}).status_code == 409
     finally: hub.runs.pop(room)
     assert st.thread(room)['title'] == 'Desk'
+
+def test_claude_code_runs_opus_5_6_unless_a_model_is_named(env, monkeypatch):
+    import ramabana.core
+    from valmiki.hub import OPUS, turn_model
+    app, c, _ = env
+    for k in ('RAMABANA_MODEL', 'LEELA_MODEL'): monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(ramabana.core, 'setting', lambda k, d=None: None)
+    assert OPUS == 'claude/claude-opus-5-6' and turn_model({'model': ''}) == OPUS
+    assert turn_model({'model': 'sonnet'}) == 'sonnet', "the bot's own model wins"
+    monkeypatch.setenv('RAMABANA_MODEL', 'gpt-6-luna')
+    assert turn_model({'model': ''}) == 'gpt-6-luna', "ramabana's own setting wins over the default"
+    c.post('/api/pair', json={'token': app.state.token})
+    assert OPUS in [m['value'] for m in c.get('/api/models').json()], 'the model picker offers it'

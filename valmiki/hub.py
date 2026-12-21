@@ -3,8 +3,9 @@ import asyncio, base64, binascii, re, threading, time
 from collections import OrderedDict
 from .store import next_at
 
-__all__ = ['Bus', 'Hub', 'mk_bot_agent', 'bot_tools', 'Persist', 'decode_image', 'mentions', 'room_prompt', 'route_prompt']
+__all__ = ['OPUS', 'turn_model', 'Bus', 'Hub', 'mk_bot_agent', 'bot_tools', 'Persist', 'decode_image', 'mentions', 'room_prompt', 'route_prompt']
 
+OPUS = 'claude/claude-opus-5-6'   # Claude Code's model when nothing else names one
 MAX_LIVE = 12   # agents kept warm; the oldest idle one closes beyond this
 MAX_HOPS = 3    # bot-to-bot handoffs one room message may start
 CLIP = 4000
@@ -27,10 +28,15 @@ class Bus:
             try: loop.call_soon_threadsafe(q.put_nowait, ev)
             except RuntimeError: self.unsub((loop, q))
 
+def turn_model(bot):
+    "The bot's model, else ramabana's `RAMABANA_MODEL` or config turn model, else Opus 5.6 through Claude Code."
+    from ramabana.core import env, setting
+    return bot['model'] or env('MODEL') or setting('jobs.turn') or OPUS
+
 def mk_bot_agent(bot, session, cfg):
     "A ramabana agent for `bot` in `session`: the bot's folder, model, persona and approval mode; asks wait for a page."
     from ramabana.agent import mk_agent
-    a, _ = mk_agent([bot['root']], model=bot['model'] or None, approve=bot['approve'] or 'ask', cfg=cfg, session_id=session,
+    a, _ = mk_agent([bot['root']], model=turn_model(bot), approve=bot['approve'] or 'ask', cfg=cfg, session_id=session,
                     extra_sp=bot['persona'] or '', web=bool(bot['web']), python='off', no_listener='wait', timeout=None,
                     max_cost=bot['max_cost'], beat=False, history_name='valmiki')
     try: a.resume_session(session)
