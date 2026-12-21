@@ -33,7 +33,10 @@ def call(store, f, bot, name, url, method='GET', body='', header='Authorization'
     s = store.one('select * from secrets where bot=? and name=?', bot, name)
     if s is None: return f'no secret {name!r}; ask for it with request_secret'
     if origin_of(url) != s['origin']: return f"{name} may only go to {s['origin']}"
-    v = f.decrypt(s['value']).decode()
+    return send(f.decrypt(s['value']).decode(), url, method, body, header, scheme)
+
+def send(v, url, method, body, header='Authorization', scheme='Bearer'):
+    "Send to a validated destination without following redirects. Mask the credential in the result."
     req = urllib.request.Request(url, data=body.encode() or None, method=method.upper(), headers={header: f'{scheme} {v}'.strip(), 'Content-Type': 'application/json'})
     try:
         with OPEN(req, timeout=30) as r: code, out = r.status, r.read(20000).decode(errors='replace')

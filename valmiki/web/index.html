@@ -33,8 +33,8 @@
     <header class="bar">
       <h1><img src="icon.svg" alt="" width="28" height="28">Valmiki<span id="conn" class="dot" title="Connection"></span></h1>
       <button id="tasks-btn" class="icon" data-i="tasks" title="Tasks" aria-label="Tasks"></button>
-      <button id="sched-all" class="icon" data-i="clock" title="Schedules" aria-label="Schedules"></button>
-      <button id="settings" class="icon" data-i="sliders" title="Settings" aria-label="Settings"></button>
+      <button id="sched-all" class="icon" data-i="clock" title="Routines" aria-label="Routines"></button>
+      <button id="settings" class="icon" data-i="device" title="Device settings" aria-label="Device settings"></button>
     </header>
     <ul id="bots" class="list"></ul>
     <button id="add-bot" class="fab" data-i="plus" title="New bot or room" aria-label="New bot or room"></button>
@@ -45,12 +45,14 @@
       <button id="back" class="icon" data-i="back" title="Back" aria-label="Back"></button>
       <div id="chat-who" class="who"><span id="chat-av"></span><div><b id="chat-name"></b><small id="chat-sub"></small></div></div>
       <button id="call-btn" class="icon" data-i="phone" title="Voice call" aria-label="Voice call" hidden></button>
-      <button id="threads-btn" class="icon" data-i="menu" title="Chats and settings" aria-label="Chats and settings"></button>
+      <button id="bot-btn" class="icon" data-i="sliders" title="Bot settings" aria-label="Bot settings"></button>
+      <button id="threads-btn" class="icon" data-i="menu" title="Chats and this chat" aria-label="Chats and this chat"></button>
     </header>
     <main id="msgs" aria-live="polite"></main>
     <div id="call" hidden><div class="call-ring"><span></span></div><div id="call-who"></div><div id="call-state">Listening…</div><button id="hangup" type="button" data-i="hangup" title="End call" aria-label="End call"></button></div>
     <form id="composer">
       <div id="chips" hidden></div>
+      <div id="draft-page" hidden></div>
       <div id="thumbs"></div>
       <div class="row">
         <label class="icon" data-i="clip" title="Attach a picture"><input id="file" type="file" accept="image/*" multiple hidden aria-label="Attach a picture"></label>

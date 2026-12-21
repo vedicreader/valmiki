@@ -4500,6 +4500,7 @@ dependencies = [
     { name = "cryptography" },
     { name = "ramabana" },
     { name = "starlette" },
+    { name = "truststore", marker = "sys_platform == 'darwin'" },
     { name = "uvicorn" },
 ]
 
@@ -4543,6 +4544,7 @@ requires-dist = [
     { name = "segno", marker = "extra == 'all'", specifier = ">=1.6" },
     { name = "segno", marker = "extra == 'qr'", specifier = ">=1.6" },
     { name = "starlette", specifier = ">=0.46" },
+    { name = "truststore", marker = "sys_platform == 'darwin'", specifier = ">=0.10" },
     { name = "uvicorn", specifier = ">=0.34" },
 ]
 provides-extras = ["all", "mcp", "push", "qr", "search"]

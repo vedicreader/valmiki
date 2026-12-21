@@ -1,5 +1,5 @@
 "The HTTP API, the SSE stream and the PWA, on Starlette."
-import asyncio, contextlib, hmac, json, secrets
+import asyncio, contextlib, hashlib, hmac, json, os, re, secrets, time
 from pathlib import Path
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
@@ -8,12 +8,13 @@ from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, R
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from .hub import OPUS, Hub, decode_image
+from .pages import Snapshot
 from .sched import Scheduler
 from .seeds import seed
-from .store import STATUS, Store, next_at
+from .store import NEVER, STATUS, Store, next_at
 from .telegram import telegram
 from .tools import slug
-from . import mcpx, vault, voice
+from . import computers, integrations, mcpx, vault, voice
 
 __all__ = ['mk_app', 'token_for', 'fanout']
 
@@ -22,6 +23,10 @@ OPEN = ('/', '/app.js', '/app.css', '/manifest.webmanifest', '/sw.js', '/icon.sv
 COOKIE = 'vk'
 APPROVE = ('ask', 'edits', 'judge', 'auto')
 PAGE_CSP = "sandbox allow-scripts allow-popups allow-forms; default-src 'self' 'unsafe-inline' data: blob: https:"   #: a bot's page runs scripts but never as the paired device
+
+MAX_PAGE = 2 * 1024 * 1024
+SHARE_HEADERS = {'Content-Security-Policy': "sandbox; default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+                 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff', 'X-Robots-Tag': 'noindex, nofollow'}
 
 def token_for(home):
     "The pairing token in `home/token`, made on first use."
@@ -34,10 +39,12 @@ def authed(req, token):
     return hmac.compare_digest(got.encode(), token.encode())
 
 class Auth:
-    "ASGI gate: every path but the page shell needs the pairing token."
+    "Require pairing except for the shell, webhooks and public snapshot reads."
     def __init__(self, app, token): self.app, self.token = app, token
     async def __call__(self, scope, recv, send):
-        if scope['type'] != 'http' or scope['path'] in OPEN or scope['path'].startswith('/hook/') or authed(Request(scope), self.token): return await self.app(scope, recv, send)
+        if scope['type'] != 'http' or scope['path'] in OPEN or scope['path'].startswith('/hook/'): return await self.app(scope, recv, send)
+        public = scope['method'] in ('GET', 'HEAD') and re.fullmatch(r'/api/shared/[0-9a-f]{64}', scope['path'])
+        if public or authed(Request(scope), self.token): return await self.app(scope, recv, send)
         await JSONResponse({'error': 'pair this device first'}, 401)(scope, recv, send)
 
 def ok(x=True): return JSONResponse(x)
@@ -103,6 +110,7 @@ def mk_routes(store, hub, token, push_key=None, sched=None, tg=None):
         if not store.bot(id): return err('no such bot', 404)
         if req.method == 'DELETE':
             for t in store.threads(id): hub.drop(t['id'])
+            await asyncio.to_thread(hub.computers.configure, id, 'off')
             store.del_bot(id)
         else:
             d = await body(req)
@@ -110,6 +118,29 @@ def mk_routes(store, hub, token, push_key=None, sched=None, tg=None):
             store.set_bot(id, **d); hub.reset_bot(id)
         hub.pub('', type='BOTS')
         return ok(store.bot(id) or {})
+
+    async def computer(req):
+        b, manager = req.path_params['bot'], hub.computers
+        if req.method == 'POST' and req.headers.get('content-type', '').split(';')[0] != 'application/json': return err('JSON required', 415)
+        data = await body(req) if req.method == 'POST' else {}
+        if not isinstance(data, dict): return err('Expected a JSON object')
+        def handle():
+            if not store.bot(b): return err('no such bot', 404)
+            try:
+                if req.method == 'GET': result = manager.status(b)
+                elif data.get('action') == 'configure':
+                    with hub.lock:
+                        if any((store.thread(t) or {}).get('bot') == b or b in store.members(t) for t in hub.runs):
+                            return err('Wait for the bot to finish first', 409)
+                        manager.configure(b, data.get('mode'))
+                        hub.reset_bot(b)
+                    result = manager.status(b)
+                else: result = manager.control(b, data.get('action'), data.get('arg'))
+            except computers.Conflict as e: return err(str(e), 409)
+            except computers.Unavailable as e: return err(str(e), 503)
+            except ValueError as e: return err(str(e))
+            return JSONResponse(result, headers={'Cache-Control':'no-store'})
+        return await asyncio.to_thread(handle)
 
     def threads(req): return ok([thread_row(store, hub, t) for t in store.threads(req.path_params['bot'])])
 
@@ -168,23 +199,51 @@ def mk_routes(store, hub, token, push_key=None, sched=None, tg=None):
 
     def schedules(req): return ok(store.schedules(req.query_params.get('bot')))
 
+    def preview(req):
+        every = req.query_params.get('every', '').strip().lower()
+        try:
+            at = next_at(every)
+            local = None if at == NEVER else time.strftime('%Y-%m-%d %H:%M', time.localtime(at))
+        except (ValueError, OverflowError, OSError) as e: return err(str(e))
+        return ok({'every': every, 'next': None if at == NEVER else at, 'local': local})
+
     async def add_schedule(req):
         d = await body(req)
         bot, prompt, th = str(d.get('bot', '')), str(d.get('prompt', '')).strip(), d.get('thread')
         if not store.bot(bot): return err('no such bot', 404)
         if not prompt: return err('a schedule needs a prompt')
-        try: next_at(d.get('every', ''))
+        w = str(d.get('watch') or '')
+        try: next_at(d.get('every', ''), watch=w)
         except ValueError as e: return err(str(e))
         if th and not ((t := store.thread(th)) and (t['bot'] == bot or bot in store.members(th))): return err(f'{bot} is not in that chat')
-        if (w := str(d.get('watch') or '')) and not w.startswith(('http://', 'https://')): return err('watch must be an http or https URL')
-        return ok(store.add_schedule(bot, th or store.add_thread(bot, f"⏰ {prompt[:50]}")['id'], prompt, d['every'], w))
+        s = store.add_schedule(bot, th or store.add_thread(bot, f"⏰ {prompt[:50]}")['id'], prompt, d['every'], w)
+        return JSONResponse(s, headers={'Cache-Control': 'no-store'})
 
-    def runs(req): return ok(store.runs(req.path_params['id']))
+    def runs(req): return ok(store.runs(req.path_params.get('id'), max(1, min(100, num(req, 'n', 20))), req.query_params.get('bot')))
+
+    async def email(req):
+        id = req.path_params['id']
+        auth = req.headers.get('authorization', '')
+        row = store.one("select email_digest from schedules where id=? and every='email'", id)
+        if not row or not auth.startswith('Bearer ') or not hmac.compare_digest(hashlib.sha256(auth[7:].encode()).digest(), row['email_digest']):
+            return err('invalid provider credentials', 401)
+        raw = bytearray()
+        async for chunk in req.stream():
+            if len(raw) + len(chunk) > 65536: return err('email exceeds 64 KiB', 413)
+            raw.extend(chunk)
+        try: d = json.loads(raw)
+        except (ValueError, RecursionError): return err('invalid email JSON')
+        if not isinstance(d, dict): return err('expected an email object')
+        sender, subject, text = d.get('From', d.get('from', '')), d.get('Subject', d.get('subject', '')), d.get('TextBody', d.get('text', ''))
+        if not all(isinstance(v, str) for v in (sender, subject, text)) or not text.strip(): return err('expected plain text email')
+        payload = json.dumps({'from': sender[:256], 'subject': subject[:256], 'text': text[:4000]})
+        if not sched.fire(id, payload, email=True): return err('schedule paused or chat unavailable', 409)
+        return ok({'started': True})
 
     async def hook(req):
         s = store.schedule(req.path_params['id'])
         if not s or not s['hook'] or not hmac.compare_digest(req.query_params.get('k', '').encode(), s['hook'].encode()): return err('no such hook', 404)
-        if not sched.fire(s['id'], (await req.body()).decode(errors='replace')): return err('that schedule is paused or its chat is gone', 409)
+        if not sched.fire(s['id'], (await req.body()).decode(errors='replace')): return err('schedule paused or chat unavailable', 409)
         return ok({'started': True})
 
     # pages a bot saved, served sandboxed
@@ -193,8 +252,40 @@ def mk_routes(store, hub, token, push_key=None, sched=None, tg=None):
     def page_file(req):
         p = store.bot_dir(req.path_params['bot'])/'pages'/f"{slug(req.path_params['page'])}.html"
         if not store.bot(req.path_params['bot']) or not p.exists(): return err('no such page', 404)
-        if req.method == 'DELETE': p.unlink(); return ok()
+        if req.method == 'DELETE':
+            p.unlink()
+            store.revoke_page(req.path_params['bot'], p.stem)
+            return ok()
         return Response(p.read_bytes(), media_type='text/html; charset=utf-8', headers={'Content-Security-Policy': PAGE_CSP, 'Cache-Control': 'no-store'})
+
+    def snapshot(req):
+        bot, page = req.path_params['bot'], req.path_params['page']
+        if not store.bot(bot) or slug(page) != page: return err('no such page', 404)
+        if req.method == 'DELETE':
+            store.revoke_page(bot, page)
+            return ok()
+        if req.method == 'POST' and req.headers.get('content-type', '').partition(';')[0].lower() != 'application/json':
+            return err('share with application/json')
+        p = store.home.resolve()/'bots'/bot/'pages'/f'{page}.html'
+        try:
+            if not p.is_file() or p.resolve() != p: return err('no such page', 404)
+            info = p.stat()
+            with p.open('rb') as f:
+                if info.st_nlink != 1 or not os.path.samestat(info, os.fstat(f.fileno())): return err('no such page', 404)
+                source = f.read(MAX_PAGE + 1)
+        except OSError: return err('no such page', 404)
+        if len(source) > MAX_PAGE: return err('page exceeds 2 MiB', 413)
+        snap = Snapshot(source.decode(errors='replace'))
+        if req.method != 'POST':
+            return JSONResponse({'text': ' '.join(''.join(snap.text).split())[:12000]}, headers={'Cache-Control': 'no-store'})
+        link, expires = secrets.token_hex(32), time.time() + 86400
+        store.share_page(bot, page, hashlib.sha256(link.encode()).hexdigest(), expires, ''.join(snap.html))
+        return JSONResponse({'url': f'/api/shared/{link}', 'expires': expires}, headers={'Cache-Control': 'no-store'})
+
+    def shared(req):
+        row = store.shared_page(hashlib.sha256(req.path_params['link'].encode()).hexdigest())
+        if not row: return err('no such share', 404)
+        return Response(row['html'], media_type='text/html', headers=SHARE_HEADERS)
 
     async def memory(req):
         if not store.bot(id := req.path_params['bot']): return err('no such bot', 404)
@@ -225,6 +316,26 @@ def mk_routes(store, hub, token, push_key=None, sched=None, tg=None):
             if d.get('bot') and store.bot(d['bot']) and store.task(id)['status'] == 'todo': await asyncio.to_thread(hub.assign, id)
         hub.pub('', type='TASKS')
         return ok(store.task(id) or {})
+
+    async def connections(req):
+        b = req.path_params['bot']
+        if not store.bot(b): return err('no such bot', 404)
+        if req.method == 'GET':
+            catalog = [dict(id=k, **v) for k, v in integrations.CATALOG.items()]
+            return ok(dict(catalog=catalog, connected=integrations.connected(store, b)))
+        if req.method == 'DELETE':
+            if not store.one('delete from integrations where bot=? and name=? returning name', b, req.path_params['name']):
+                return err('not connected', 404)
+            return ok()
+        raw = bytearray()
+        async for chunk in req.stream():
+            if len(raw) + len(chunk) > integrations.MAX_IMPORT: return err('import exceeds 256 KiB', 413)
+            raw.extend(chunk)
+        try: data = json.loads(raw)
+        except (ValueError, RecursionError): return err('invalid JSON')
+        try: integrations.connect(store, hub.fernet, b, data)
+        except ValueError as e: return err(str(e))
+        return ok()
 
     # secrets: names and origins out, values only in
     def secrets_(req): return ok(store.q('select name, origin, at from secrets where bot=? order by name', req.path_params['bot']))
@@ -295,6 +406,7 @@ def mk_routes(store, hub, token, push_key=None, sched=None, tg=None):
     R = Route
     return [R('/', page), R('/api/health', health), R('/api/pair', pair, methods=['POST']), R('/api/unpair', unpair, methods=['POST']),
             R('/api/bots', bots), R('/api/bots', add_bot, methods=['POST']), R('/api/bots/{bot}', edit_bot, methods=['PATCH', 'DELETE']),
+            R('/api/bots/{bot}/computer', computer, methods=['GET', 'POST']),
             R('/api/bots/{bot}/threads', threads), R('/api/bots/{bot}/threads', add_thread, methods=['POST']),
             R('/api/rooms', rooms), R('/api/rooms', add_room, methods=['POST']),
             R('/api/voice', voice_info), R('/api/tts', tts, methods=['POST']), R('/api/stt', stt, methods=['POST']),
@@ -302,9 +414,13 @@ def mk_routes(store, hub, token, push_key=None, sched=None, tg=None):
             R('/api/threads/{thread}', thread, methods=['GET', 'PATCH', 'DELETE']), R('/api/threads/{thread}/send', send, methods=['POST']),
             R('/api/threads/{thread}/cancel', cancel, methods=['POST']), R('/api/threads/{thread}/export', export), R('/api/threads/{thread}/asks/{ask}', answer, methods=['POST']),
             R('/api/schedules', schedules), R('/api/schedules', add_schedule, methods=['POST']), R('/api/schedules/{id}', edit_schedule, methods=['PATCH', 'DELETE']),
-            R('/api/schedules/{id}/runs', runs), R('/hook/{id}', hook, methods=['POST']),
+            R('/api/schedules/preview', preview), R('/api/runs', runs), R('/api/schedules/{id}/runs', runs),
+            R('/hook/{id}', hook, methods=['POST']), R('/hook/email/{id}', email, methods=['POST']),
             R('/api/bots/{bot}/pages', pages), R('/p/{bot}/{page}', page_file, methods=['GET', 'DELETE']), R('/api/bots/{bot}/memory', memory, methods=['GET', 'PUT']),
+            R('/api/bots/{bot}/pages/{page}/text', snapshot), R('/api/bots/{bot}/pages/{page}/share', snapshot, methods=['POST', 'DELETE']),
+            R('/api/shared/{link}', shared),
             R('/api/tasks', tasks), R('/api/tasks', add_task, methods=['POST']), R('/api/tasks/{id}', edit_task, methods=['PATCH', 'DELETE']),
+            R('/api/bots/{bot}/integrations', connections, methods=['GET', 'POST']), R('/api/bots/{bot}/integrations/{name}', connections, methods=['DELETE']),
             R('/api/bots/{bot}/secrets', secrets_), R('/api/bots/{bot}/secrets', save_secret, methods=['POST']), R('/api/bots/{bot}/secrets/{name}', del_secret, methods=['DELETE']),
             R('/api/telegram', tg_info), R('/api/telegram/link', tg_link, methods=['POST', 'DELETE']),
             R('/api/models', models), R('/api/events', events), Mount('/', StaticFiles(directory=WEB))]
@@ -313,6 +429,7 @@ def mk_app(home, mk=None, notify=None, sched=True, push=True, tg=None):
     "The app over `home`: store, hub, scheduler, pairing token, Web Push and Telegram. Seeds the assistant on first run."
     from .push import vapid_keys, web_push
     store = Store(home)
+    store.q("update runs set status='interrupted',outcome='Server restarted' where status='running'")
     if not store.bots(): seed(store)
     wp = web_push(store, home) if push else None
     hub = Hub(store, **({'mk': mk} if mk else {}), notify=fanout(notify, wp), fernet=vault.fernet(home))

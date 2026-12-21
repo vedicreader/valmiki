@@ -26,6 +26,9 @@ def show_qr(url):
     segno.make(url, error='l').terminal(compact=True)
 
 def serve(a):
+    if sys.platform == 'darwin':
+        import truststore
+        truststore.inject_into_ssl()
     import uvicorn
     from .app import mk_app
     from .notify import ntfy

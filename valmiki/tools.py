@@ -1,13 +1,51 @@
 "Tools valmiki gives a bot beside its schedules: pages, tasks, secrets, MCP servers, and the auto-approval judge."
 import json, re
-from . import mcpx, vault
+from urllib.parse import urlsplit
+from ramabana.agent import mask_secrets
+from . import computers, integrations, mcpx, vault
 
-__all__ = ['slug', 'FORCED', 'judge', 'extra_tools']
+__all__ = ['slug', 'FORCED', 'judge', 'extra_tools', 'explain_ask']
 
-FORCED = {'schedule_task', 'call_api', 'mcp_call'}   #: valmiki's own tools that always pass the approval gate
+FORCED = {'schedule_task', 'call_api', 'mcp_call', 'integration_call', *computers.TOOLS}   #: valmiki's own tools that always pass the approval gate
 NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_]{0,40}')
 
 def slug(name): return re.sub(r'[^a-z0-9]+', '-', str(name).lower()).strip('-')[:60] or 'page'
+
+def explain_ask(ask):
+    "Describe the action without copying request bodies, commands or connected tool inputs."
+    tool = ask['tool']
+    def label(value): return ' '.join(mask_secrets(str(value)).split())[:160]
+    if tool in computers.TOOLS:
+        return 'Allow this action on the offline bot computer? Other bots on a shared computer can see changes. Review the action in Valmiki first.'
+    if tool in FORCED:
+        try: args = json.loads(ask['preview'])
+        except (ValueError, TypeError, KeyError): args = {}
+        if not isinstance(args, dict): args = {}
+        if tool == 'schedule_task':
+            when = label(args.get('every', '')).replace('@', ' at ')
+            prompt = label(args.get('prompt', ''))
+            watch = ' It will also check a web page for changes.' if args.get('watch') else ''
+            if when and prompt: return f'Allow the bot to run “{prompt}” automatically ({when})?{watch} Check the timing before approving.'
+            return 'Allow a task to run automatically? Review the instructions and timing in Valmiki first.'
+        if tool == 'call_api':
+            try: host = urlsplit(str(args.get('url', ''))).hostname
+            except ValueError: host = None
+            method = str(args.get('method', '')).upper()
+            action = f'{method} request' if method in ('POST', 'PUT', 'PATCH', 'DELETE') else 'request'
+            return f'Allow a {action} to {label(host) if host else "an external service"} using your saved credentials? This can change or delete data. Review the request in Valmiki first.'
+        server, name = label(args.get('server', '')), label(args.get('tool', ''))
+        if tool == 'integration_call' and args.get('url'):
+            server = f"{server} ({label(args.get('method'))} {label(urlsplit(args['url']).hostname)})"
+        target = f'“{name}” on {server}' if name and server else 'a connected tool'
+        return f'Allow the bot to run {target}? This shares the inputs with that service and can change its data. Review the inputs in Valmiki first.'
+    if tool in ('run_shell', 'run_shell_bg', 'run_python'):
+        return 'Allow the bot to run a command on your computer? It can change files or send data. Review the command in Valmiki first.'
+    if tool in ('edit_file', 'replace_text', 'edit_cell', 'add_cell', 'create_file'):
+        return 'Allow the bot to change a file? This can overwrite existing work. Review the file and changes in Valmiki first.'
+    if tool.startswith('git_'):
+        return 'Allow the bot to change your project or its history? Review the Git action in Valmiki first.'
+    if tool == 'ask user': return label(ask['summary']) + ' Review the details in Valmiki before answering.'
+    return f'Allow the bot to use “{label(tool)}”? Review the details in Valmiki first. Deny if you did not request this action.'
 
 def judge(agent):
     "An approval policy: a cheap model allows a gated call that plainly serves the user's last message; every other call goes to the person."
@@ -24,6 +62,8 @@ def judge(agent):
 def extra_tools(store, hub, agent, bot, thread, f):
     "The bot's page, task, secret and MCP tools in `thread`; `f` encrypts secrets."
     b, gate = bot['id'], lambda name, args: bool(agent.approvals.request(name, args, force=True))
+
+    if bot.get('computer', 'off') != 'off': return hub.computers.tools(b, gate)
 
     def save_page(name: str, # a short title; saving the same name again updates that page
                   html: str, # a whole HTML page; it runs sandboxed and cannot call the server
@@ -80,7 +120,7 @@ def extra_tools(store, hub, agent, bot, thread, f):
         if method.upper() != 'GET' and not gate('call_api', {'secret': secret, 'url': url, 'method': method, 'body': body[:2000]}): return 'refused'
         return vault.call(store, f, b, secret, url, method, body)
 
-    tools = [save_page, add_task, update_task, list_tasks, request_secret, call_api]
+    tools = [save_page, add_task, update_task, list_tasks, request_secret, call_api, *integrations.tools(store, f, b, gate)]
     if not (cfgs := mcpx.servers(bot)): return tools
 
     def mcp_tools() -> str:
