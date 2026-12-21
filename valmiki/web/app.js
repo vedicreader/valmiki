@@ -430,7 +430,7 @@ async function botSheet(b) {
   const f = {
     name: h('input', { value: b.name, required: true, placeholder: 'e.g. Ops' }), emoji: h('input', { value: b.emoji, maxLength: 4, className: 'emoji-in' }),
     persona: h('textarea', { value: b.persona, rows: 5, placeholder: 'You are Ops. You watch the servers and…' }),
-    model: h('input', { value: b.model, list: 'models', placeholder: 'ramabana default' }),
+    model: h('input', { value: b.model, list: 'models', placeholder: 'default: Claude Opus 5.6' }),
     root: h('input', { value: b.root, placeholder: 'its own folder under ~/.valmiki' }),
     approve: h('select', {}, ['ask', 'edits', 'auto'].map(v => h('option', { value: v, textContent: { ask: 'Ask before every action', edits: 'File edits run, the rest ask', auto: 'Run everything' }[v], selected: v === b.approve }))),
     voice: h('select', {}, h('option', { value: '', textContent: 'Default' }), voiceInfo.voices.map(v => h('option', { value: v, textContent: v, selected: v === b.voice }))),
