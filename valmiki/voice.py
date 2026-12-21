@@ -30,12 +30,19 @@ def speak(text, voice=''):
         return _post(f'https://api.elevenlabs.io/v1/text-to-speech/{vid}', body, {'xi-api-key': os.environ['ELEVENLABS_API_KEY'], 'Content-Type': 'application/json', 'Accept': 'audio/mpeg'}), 'audio/mpeg'
     raise RuntimeError('no server voice: set OPENAI_API_KEY or ELEVENLABS_API_KEY')
 
+def audio_form(field, audio, mime, **fields):
+    "Multipart body and content type for one recording and its text fields."
+    b = uuid.uuid4().hex
+    ext = 'mp3' if mime == 'audio/mpeg' else mime.split('/')[-1].split(';')[0] or 'webm'
+    def part(name, val, extra=''):
+        return f'--{b}\r\nContent-Disposition: form-data; name="{name}"{extra}\r\n\r\n'.encode() + val + b'\r\n'
+    body = b''.join(part(k, v.encode()) for k, v in fields.items())
+    body += part(field, audio, f'; filename="speech.{ext}"\r\nContent-Type: {mime}') + f'--{b}--\r\n'.encode()
+    return body, f'multipart/form-data; boundary={b}'
+
 def transcribe(audio, mime='audio/webm'):
     "The text of a recording, through OpenAI's transcription model."
     if not stt_provider(): raise RuntimeError('no server transcription: set OPENAI_API_KEY')
-    b, ext = uuid.uuid4().hex, mime.split('/')[-1].split(';')[0] or 'webm'
-    part = lambda name, val, extra='': f'--{b}\r\nContent-Disposition: form-data; name="{name}"{extra}\r\n\r\n'.encode() + val + b'\r\n'
-    body = (part('model', os.environ.get('VALMIKI_STT_MODEL', 'gpt-4o-mini-transcribe').encode()) +
-            part('file', audio, f'; filename="speech.{ext}"\r\nContent-Type: {mime}') + f'--{b}--\r\n'.encode())
-    out = _post(f'{OPENAI}/audio/transcriptions', body, {'Authorization': f"Bearer {os.environ['OPENAI_API_KEY']}", 'Content-Type': f'multipart/form-data; boundary={b}'})
+    body, content = audio_form('file', audio, mime, model=os.environ.get('VALMIKI_STT_MODEL', 'gpt-4o-mini-transcribe'))
+    out = _post(f'{OPENAI}/audio/transcriptions', body, {'Authorization': f"Bearer {os.environ['OPENAI_API_KEY']}", 'Content-Type': content})
     return json.loads(out).get('text', '')

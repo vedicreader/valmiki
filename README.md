@@ -32,13 +32,21 @@ Run the server at home or on a VM. Reach it from your phone over a VPN.
   - 🎙 dictates into the composer. It uses the browser's speech recognition, or server transcription where the browser has none (iOS home-screen apps).
 - Model switch per chat, from the models ramabana can reach on the server.
 - Schedules: `15m`, `2h`, `1d`, `daily@07:30`, `mon@09:00`, `mon,wed,fri@18:00`, or `once@2026-12-10 18:00`, in the server's local time. A `once@` schedule runs one time and is then removed. You add them, or a bot adds them with its `schedule_task` tool. Pause and resume them from the schedules sheet; a bot can list and cancel only its own.
+- Schedules also start from outside. Each one has a webhook (⚓ copies its URL), and `hook` makes one that only its webhook runs. Give a schedule a page to watch, and it runs only when that page changed. The schedules screen shows each one's runs.
+- Pages: a bot saves a live page, such as a dashboard or a report, with `save_page`, and a schedule can keep it fresh. It opens from the chat at `/p/<bot>/<page>`, sandboxed so its scripts can never act as your device.
+- Memory: Bot settings → Memory shows what a bot remembers, one fact per line, to edit, delete or download.
+- Tasks: a board you and the bots share (the Tasks button on the home screen). Give a task an owner and that bot starts on it in a chat of its own, then moves it to review, done or blocked.
+- Secrets: a bot asks for an API key on a card with `request_secret`. You type it there; the server keeps it encrypted, and `call_api` sends it only to the origin it was saved for. The model never sees it.
+- MCP servers per bot, in Bot settings, as JSON: `{"name": {"command": "npx", "args": [...]}}` or `{"name": {"url": "https://..."}}` (`valmiki[mcp]`).
+- A fourth approval mode, *a small model allows what fits your ask*: a cheap model checks each gated action against your last message. What fits runs; the rest asks you.
+- Telegram (`VALMIKI_TELEGRAM`): chat with valmiki from Telegram. Settings → Link Telegram gives a code to send there. Replies and approval asks come back; answer an ask with yes or no.
 - Notifications when a bot asks for approval or finishes while no page is open: Web Push (`valmiki[push]`, needs HTTPS), or [ntfy](https://ntfy.sh).
 - An installable PWA, plus an Android and iOS shell in `mobile/`.
 
 ## Run the server
 
 ```sh
-uv tool install 'valmiki[all]'   # or pick: search, qr, push
+uv tool install 'valmiki[all]'   # or pick: search, qr, push, mcp
 valmiki serve                    # listens on 127.0.0.1; see "Reach it from your phone"
 ```
 
@@ -71,6 +79,7 @@ A bot with no model runs Claude Opus 5.6 (`claude/claude-opus-5-6`) through Clau
 |---|---|
 | `VALMIKI_HOME` | data folder, default `~/.valmiki` |
 | `VALMIKI_HOST`, `VALMIKI_PORT` | defaults for `serve` |
+| `VALMIKI_TELEGRAM` | a BotFather token, to chat from Telegram |
 | `VALMIKI_NTFY` | an ntfy topic URL, such as `https://ntfy.sh/my-secret-topic` |
 | `VALMIKI_URL` | the URL the phone uses, so a notification opens the chat |
 | `VALMIKI_TTS` | `openai`, `elevenlabs` or `browser`. The default is the first provider that has a key, else `browser` |
@@ -116,7 +125,8 @@ npx cap open android   # build and run from Android Studio or Xcode
 ## Bots and safety
 
 - A bot writes only inside its folder. Reads stay there too.
-- `ask` puts every action to you. `edits` runs file edits and asks for the rest. `auto` runs everything.
+- `ask` puts every action to you. `edits` runs file edits and asks for the rest. `judge` lets a small model allow what fits your ask and asks for the rest. `auto` runs everything.
+- A webhook URL holds its schedule's own key; anyone with it can start that schedule, so keep it private. Delete the schedule to revoke it.
 - Python in the server process is off for bots. Shell commands go through the approval gate.
 - Secrets are masked in tool output before the model or the page sees them.
 - The pairing token is in `~/.valmiki/token` (mode 600). `valmiki pair --reset` revokes every paired device.

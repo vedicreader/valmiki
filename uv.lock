@@ -4497,16 +4497,22 @@ wheels = [
 name = "valmiki"
 source = { editable = "." }
 dependencies = [
+    { name = "cryptography" },
     { name = "ramabana" },
     { name = "starlette" },
+    { name = "truststore", marker = "sys_platform == 'darwin'" },
     { name = "uvicorn" },
 ]
 
 [package.optional-dependencies]
 all = [
+    { name = "mcp" },
     { name = "pywebpush" },
     { name = "ramabana", extra = ["search"] },
     { name = "segno" },
+]
+mcp = [
+    { name = "mcp" },
 ]
 push = [
     { name = "pywebpush" },
@@ -4527,6 +4533,9 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cryptography", specifier = ">=42" },
+    { name = "mcp", marker = "extra == 'all'", specifier = ">=1.29.1" },
+    { name = "mcp", marker = "extra == 'mcp'", specifier = ">=1.29.1" },
     { name = "pywebpush", marker = "extra == 'all'", specifier = ">=2.0" },
     { name = "pywebpush", marker = "extra == 'push'", specifier = ">=2.0" },
     { name = "ramabana", specifier = ">=0.2.123" },
@@ -4535,9 +4544,10 @@ requires-dist = [
     { name = "segno", marker = "extra == 'all'", specifier = ">=1.6" },
     { name = "segno", marker = "extra == 'qr'", specifier = ">=1.6" },
     { name = "starlette", specifier = ">=0.46" },
+    { name = "truststore", marker = "sys_platform == 'darwin'", specifier = ">=0.10" },
     { name = "uvicorn", specifier = ">=0.34" },
 ]
-provides-extras = ["all", "push", "qr", "search"]
+provides-extras = ["all", "mcp", "push", "qr", "search"]
 
 [package.metadata.requires-dev]
 dev = [

@@ -8,6 +8,8 @@ license = { text = "Apache-2.0" }
 readme = "README.md"
 dependencies = [
     "ramabana>=0.2.123",   # 0.2.123 sends a background helper's tool calls in the AG-UI stream
+    "truststore>=0.10; sys_platform == 'darwin'",
+    "cryptography>=42",   # bot secrets, encrypted at rest
     "starlette>=0.46",
     "uvicorn>=0.34",
 ]
@@ -15,7 +17,8 @@ dependencies = [
 [project.optional-dependencies]
 search = ["ramabana[search]"]   # web, memory and semantic code search tools for the bots
 qr = ["segno>=1.6"]             # a pairing QR code in the terminal
-all = ["valmiki[search,qr,push]"]
+mcp = ["mcp>=1.29.1"]           # MCP servers per bot
+all = ["valmiki[search,qr,push,mcp]"]
 push = [
     "pywebpush>=2.0",
 ]

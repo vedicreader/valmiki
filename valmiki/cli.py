@@ -26,6 +26,9 @@ def show_qr(url):
     segno.make(url, error='l').terminal(compact=True)
 
 def serve(a):
+    if sys.platform == 'darwin':
+        import truststore
+        truststore.inject_into_ssl()
     import uvicorn
     from .app import mk_app
     from .notify import ntfy
@@ -63,7 +66,7 @@ def main(argv=None):
     s = sp.add_parser('bot', help='list bots, or add one')
     s.add_argument('--add', metavar='NAME'); s.add_argument('--emoji', default='🤖'); s.add_argument('--persona', default='')
     s.add_argument('--starter', action='store_true', help='add the Valmiki assistant if it is missing')
-    s.add_argument('--model', default=''); s.add_argument('--root', default=''); s.add_argument('--approve', default='ask', choices=['ask', 'edits', 'auto'])
+    s.add_argument('--model', default=''); s.add_argument('--root', default=''); s.add_argument('--approve', default='ask', choices=['ask', 'edits', 'judge', 'auto'])
     argv = sys.argv[1:] if argv is None else argv
     a = p.parse_args(argv)
     if not a.cmd: a = p.parse_args([*argv, 'serve'])
