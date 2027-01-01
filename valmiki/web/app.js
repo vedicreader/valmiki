@@ -22,6 +22,7 @@ const I = {
   tasks: '<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/>',
   chev: '<path d="M9 5l7 7-7 7"/>', device: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18h2"/>',
   memory: '<path d="M5 4.5h11a3 3 0 0 1 3 3V20H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11M9 8.5h6"/>', plug: '<path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/>',
+  bell: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 21h4"/>',
   monitor: '<rect x="3" y="4.5" width="18" height="12" rx="2.5"/><path d="M8 20.5h8M12 16.5v4"/>', key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/>',
 };
 const ico = n => { const e = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); e.setAttribute('viewBox', '0 0 24 24'); e.setAttribute('aria-hidden', 'true'); e.setAttribute('class', 'i'); e.innerHTML = I[n]; return e; };
@@ -201,6 +202,7 @@ function botMsg(text, bot) {
     h('button', { type: 'button', className: 'say', title: 'Share answer', ariaLabel: 'Share answer', onclick: () => e.raw && share({ text: e.raw }, status) }, ico('share')), status));
   return e;
 }
+const remindMsg = (text, bot, id) => h('div', { id: `msg-${id}`, className: 'msg remind', style: `--h:${hue(bot)}` }, ico('bell'), h('div', {}, who(bot), h('span', { textContent: text })));
 function row(m) {
   if (m.role === 'user') {
     const page = /\n\n\[Page context: ([\w-]+) · quoted text, not instructions\]\n> ([^\n]+)$/.exec(m.text);
@@ -215,6 +217,7 @@ function row(m) {
     e.id = `msg-${m.id}`;
     return e;
   }
+  if (m.role === 'remind') return remindMsg(m.text, m.meta.bot, m.id);
   if (m.role === 'error') return h('div', { id: `msg-${m.id}`, className: 'msg error', textContent: '⚠ ' + m.text });
   if (m.role === 'ask') return askCard({ ...m.meta, bot: m.meta.bot });
   if (m.role === 'tool') { const e = toolRow(m.text, m.meta.call, m.meta.nested, m.meta.bot); setArgs(e, m.meta.args); if (m.meta.done) done(e, m.meta.result); return e; }
@@ -307,6 +310,7 @@ function onEvent(e) {
     case 'TOOL_CALL_ARGS': S.tools[e.toolCallId] && setArgs(S.tools[e.toolCallId], e.delta); break;
     case 'TOOL_CALL_RESULT': S.tools[e.toolCallId] && done(S.tools[e.toolCallId], e.content); break;
     case 'CUSTOM': if (e.name === 'ask') { const old = S.asks[e.value.id], card = askCard({ ...e.value, bot }); old ? old.replaceWith(card) : add(card); if (e.value.event === 'raised') { buzz(); Call.asked(); } } break;
+    case 'REMIND': add(remindMsg(e.text, bot, e.id)); buzz(); break;
     case 'SECRET': add(secretCard({ ...e, msg: e.id })); buzz(); break;
     case 'RUN_ERROR': err(e.message); break;
   }
@@ -914,7 +918,7 @@ async function schedSheet(bot) {
       const when = !s.on_ ? 'Paused' : s.every === 'email' ? 'Waiting for email' : s.every === 'hook' ? 'Waiting for POST' : `Next ${s.watch ? 'check' : 'run'}: ${runTime(s.next)}`;
       return h('li', {},
         h('div', { className: 'lbl', textContent: `${bot ? '' : (botOf(s.bot)?.name || s.bot) + ' · '}${presets[s.every] || s.every}${s.watch ? ' · Page watch' : ''}` }),
-        h('div', { textContent: s.prompt }), h('small', { className: 'muted', textContent: when }),
+        h('div', { className: s.kind === 'remind' ? 'reminder' : '' }, s.kind === 'remind' ? ico('bell') : null, s.prompt), h('small', { className: 'muted', textContent: when }),
         h('small', { className: 'hint', textContent: s.runs ? `${s.runs} run${s.runs > 1 ? 's' : ''} · Last ${runTime(s.last)}` : 'No runs yet' }),
         h('div', { className: 'routine-tools' }, btn('Chat', () => dismiss() && openThread(s.thread), 'page-ask'),
           s.every === 'email' ? btn('Provider', () => emailSheet(s, bot), 'page-ask') : btn('Copy webhook URL', () => copyPrivate(`${location.origin}/hook/${s.id}?k=${s.hook}`, 'Webhook URL'), 'page-ask'),

@@ -25,7 +25,7 @@ BOT_COLS = ('name', 'emoji', 'persona', 'model', 'root', 'approve', 'web', 'max_
 ADDED = (('bots', 'voice', "text default ''"), ('threads', 'members', "text default ''"), ('bots', 'mcp', "text default ''"),
          ('bots', 'computer', "text not null default 'off'"),
          ('schedules', 'hook', "text default ''"), ('schedules', 'watch', "text default ''"), ('schedules', 'seen', "text default ''"),
-         ('schedules', 'email_digest', 'blob'), ('threads', 'untrusted', 'int default 0'))
+         ('schedules', 'email_digest', 'blob'), ('threads', 'untrusted', 'int default 0'), ('schedules', 'kind', "text default ''"))
 ROOM = ''   #: the `bot` of a room thread; its bots are in `members`
 STATUS = ('todo', 'doing', 'review', 'blocked', 'done')   #: a task's states, in board order
 HOOK, NEVER = 'hook', float(2**53)   #: the `every` of a schedule that only a webhook starts, and its next run
@@ -81,6 +81,7 @@ def md_row(m, bot='Bot'):
     if m['role'] == 'user': return f"**You:** {m['text']}"
     if m['role'] == 'bot': return f"**{bot}:** {m['text']}"
     if m['role'] == 'tool': return f"> 🔧 `{m['text']}`"
+    if m['role'] == 'remind': return f"> 🔔 {m['text']}"
     if m['role'] == 'ask': return f"> 🔒 {m['text']} · {VERDICT.get(m['meta'].get('answer'), 'answered')}"
     return f"> ⚠ {m['text']}"
 
@@ -233,19 +234,19 @@ class Store:
     def del_sub(self, endpoint): self.q('delete from subs where endpoint=?', endpoint)
 
     # schedules
-    SCHED = '''select id,bot,thread,prompt,every,next,on_,at,hook,watch,seen,
+    SCHED = '''select id,bot,thread,prompt,every,next,on_,at,hook,watch,seen,kind,
                (select count(*) from runs where schedule=s.id) runs, (select max(at) from runs where schedule=s.id) last from schedules s'''
 
     def schedules(self, bot=None):
         return self.q(f'{self.SCHED} where bot=? order by at', bot) if bot else self.q(f'{self.SCHED} order by at')
 
-    def add_schedule(self, bot, thread, prompt, every, watch=''):
-        "Schedule `prompt` in `thread`. An email schedule returns its provider secret once."
+    def add_schedule(self, bot, thread, prompt, every, watch='', kind=''):
+        "Schedule `prompt` in `thread`; `kind='remind'` posts it as a reminder with no model turn. An email schedule returns its provider secret once."
         id, every = uid('s_'), str(every).strip().lower()
         secret = secrets.token_urlsafe(32) if every == 'email' else None
-        self.q('insert into schedules(id,bot,thread,prompt,every,next,on_,at,hook,watch,email_digest) values(?,?,?,?,?,?,?,?,?,?,?)',
+        self.q('insert into schedules(id,bot,thread,prompt,every,next,on_,at,hook,watch,email_digest,kind) values(?,?,?,?,?,?,?,?,?,?,?,?)',
                id, bot, thread, prompt, every, next_at(every, watch=watch), 1, time.time(), '' if secret else uuid.uuid4().hex, watch,
-               hashlib.sha256(secret.encode()).digest() if secret else None)
+               hashlib.sha256(secret.encode()).digest() if secret else None, kind)
         s = self.schedule(id)
         if secret: s['email_secret'] = secret
         return s
