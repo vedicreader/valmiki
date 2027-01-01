@@ -107,6 +107,10 @@ svg.i { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor;
 .icon.sm svg.i { width: 19px; height: 19px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--bad); box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 18%, transparent); transition: background var(--fast); }
 .dot.on { background: var(--good); box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 18%, transparent); }
+.me { margin-left: auto; padding: 2px 10px; border-radius: 99px; background: var(--surface); color: var(--fg2); font-size: var(--t-xs); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40vw; }
+.me:empty { display: none; }
+.person { display: grid; gap: var(--s2); padding: var(--s3) 0; border-bottom: 1px solid var(--line); }
+.qr { display: block; width: 220px; height: 220px; margin: 0 auto; background: #fff; border-radius: var(--r-md); }
 @media (hover: hover) and (pointer: fine) {
   .bar .icon { width: 36px; height: 36px; }
 }

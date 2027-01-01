@@ -20,14 +20,14 @@ def vapid_keys(home):
     return d['public'], d['private']
 
 def web_push(store, home, sub_email='mailto:valmiki@localhost'):
-    "A `notify(title, text, thread)` that pushes to every saved subscription, or None without pywebpush. Gone subscriptions are dropped."
+    "A `notify(title, text, thread)` that pushes to the devices of the chat's person, or None without pywebpush. Gone subscriptions are dropped."
     try: from pywebpush import webpush, WebPushException
     except ImportError: return None
     _, pem = vapid_keys(home)
     from py_vapid import Vapid
     key = Vapid.from_pem(pem.encode())
     def notify(title, text, thread):
-        for s in store.subs():
+        for s in store.subs(store.person_of(thread)):
             try: webpush(s, json.dumps({'title': title, 'body': text, 'thread': thread}), vapid_private_key=key, vapid_claims={'sub': sub_email}, ttl=3600, timeout=10)
             except WebPushException as e:
                 if getattr(e.response, 'status_code', 0) in (404, 410): store.del_sub(s['endpoint'])

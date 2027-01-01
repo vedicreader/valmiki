@@ -5,7 +5,7 @@ from .computers import Computers, TOOLS
 from .store import next_at
 from .tools import extra_tools, judge, explain_ask
 
-__all__ = ['OPUS', 'turn_model', 'Bus', 'Hub', 'mk_bot_agent', 'bot_tools', 'Persist', 'decode_image', 'mentions', 'room_prompt', 'route_prompt']
+__all__ = ['OPUS', 'turn_model', 'Bus', 'Hub', 'mk_bot_agent', 'keep_private', 'bot_tools', 'Persist', 'decode_image', 'mentions', 'room_prompt', 'route_prompt']
 
 OPUS = 'claude/claude-opus-5-6'   # Claude Code's model when nothing else names one
 MAX_LIVE = 12   # agents kept warm; the oldest idle one closes beyond this
@@ -49,6 +49,17 @@ def mk_bot_agent(bot, session, cfg):
     except (KeyError, RuntimeError): pass
     return a
 
+def keep_private(a, cloud):
+    "Hold agent `a` to a person's `cloud` policy: 'local' keeps every job on the local turn model; 'mask' redacts personal data in what a hosted model reads."
+    if cloud == 'local':
+        from ramabana.core import DEFAULT_POLICY
+        r = a.routing
+        r.policy, r.chosen, r.picked = dict(DEFAULT_POLICY), set(), set()   # a local turn's jobs follow it unless someone chose their model
+    if cloud == 'mask':
+        from ramabana.agent import masking_guard, redact
+        if redact is not None: a.host.read_guard = masking_guard(lambda: ('redact', False))
+    return a
+
 def bot_tools(store, agent, bot, thread):
     "Tools that let a bot schedule its own work in this chat."
     def schedule_task(prompt: str, # the instruction to run each time, written to yourself
@@ -61,13 +72,15 @@ def bot_tools(store, agent, bot, thread):
         except ValueError as e: return str(e)
         if not agent.approvals.request('schedule_task', {'prompt': prompt, 'every': every, 'watch': watch}, force=True): return 'refused'
         return f"scheduled {store.add_schedule(bot['id'], thread, prompt, every, watch)['id']}"
+    person = store.person_of(thread)
     def list_schedules() -> str:
-        "This bot's schedules: id, every, prompt."
-        return '\n'.join(sched_line(s) for s in store.schedules(bot['id'])) or 'none'
+        "This bot's schedules for this person: id, every, prompt."
+        return '\n'.join(sched_line(s) for s in store.schedules(bot['id'], person)) or 'none'
     def cancel_schedule(id: str, # a schedule id from list_schedules
                         ) -> str:
         "Stop one of this bot's schedules."
-        if (store.schedule(id) or {}).get('bot') != bot['id']: return f'no schedule {id} of yours; see list_schedules'
+        s = store.schedule(id) or {}
+        if s.get('bot') != bot['id'] or store.person_of(s['thread']) != person: return f'no schedule {id} of yours; see list_schedules'
         store.del_schedule(id)
         return 'cancelled'
     return schedule_task, list_schedules, cancel_schedule
@@ -157,6 +170,7 @@ class Hub:
             b = self.store.bot(bot)
             a = self.mk(b, k, self.store.bot_dir(bot)/'cfg')
             if th['model'] and not room: a.set_model(th['model'])
+            keep_private(a, self.cloud(thread))
             if b['computer'] == 'off':
                 for f in bot_tools(self.store, a, b, thread): a.add_tool(f)
             for f in extra_tools(self.store, self, a, b, thread, self.fernet): a.add_tool(f)
@@ -187,10 +201,25 @@ class Hub:
             th = self.store.thread(k.split('~')[0])
             if th and (th['bot'] == bot or k.endswith('~' + bot)): self._close(k)
 
+    def cloud(self, thread): return (self.store.person(self.store.person_of(thread)) or {}).get('cloud', 'allow')
+
+    def refusal(self, thread):
+        "Why a turn in `thread` may not run: a hosted model in the chat of a person who may use local models only; else ''."
+        from ramabana.core import is_local
+        th, room = self.store.thread(thread), self.store.members(thread)
+        if self.cloud(thread) != 'local': return ''
+        names = [turn_model(self.store.bot(b)) for b in room] if room else [th['model'] or turn_model(self.store.bot(th['bot']))]
+        if (n := next((n for n in names if not is_local(n)), None)) is None: return ''
+        return f"{n} runs in the cloud, and {self.store.person(self.store.person_of(thread))['name']} may use local models only. Pick a local model for this chat."
+
     def send(self, thread, text, images=(), to=None, run=None, on_reply=None):
-        "Start or steer a turn. `on_reply` receives the final bot text. A webhook queues behind a busy turn."
+        "Start or steer a turn. `on_reply` receives the final bot text. A webhook queues behind a busy turn. A turn the person's cloud policy forbids is refused."
         th = self.store.thread(thread)
         if th is None: raise KeyError(thread)
+        if why := self.refusal(thread):
+            if run is not None: self.store.finish_run(run, 'failed', why)
+            self.store.add_msg(thread, 'error', why); self.pub(thread, type='RUN_ERROR', message=why); self._tap(thread, why)
+            return 'refused'
         if run is not None and self.busy(thread):   # the scheduler holds lock across registration and send
             self.hooks.setdefault(thread, []).append((text, to, run))
             return 'queued'
@@ -265,6 +294,9 @@ class Hub:
             a.approvals.mode, a.approvals.policy = 'ask', lambda *_: 'ask'
         with self.lock: self.cur[thread] = a
         keep, err, tag = Persist(self.store, thread, bot or ''), '', {'bot': bot} if bot else {}
+        if self.cloud(thread) == 'mask':
+            from ramabana.guard import outgoing
+            prompt = outgoing(prompt, a.model, mode='redact')
         a.vk_ask = prompt   # what the auto-approval judge checks each call against
         if bot: self.pub(thread, type='SPEAKER', bot=bot)
         for e in a.events(a.compose(prompt, image=images or None)):
@@ -313,7 +345,7 @@ class Hub:
         "Start the task's owner on it in a chat of its own, and mark it doing."
         t = self.store.task(task)
         old = self.store.thread(t['thread']) if t['thread'] else None
-        th = old['id'] if old and old['bot'] == t['bot'] else self.store.add_thread(t['bot'], f"📋 {t['title'][:56]}")['id']
+        th = old['id'] if old and old['bot'] == t['bot'] else self.store.add_thread(t['bot'], f"📋 {t['title'][:56]}", person=t['person'])['id']
         self.store.set_task(task, status='doing', thread=th)
         self.send(th, f"📋 Task {task}: {t['title']}\n\n{t['body']}\n\nWork on it. When it is done or stuck, call update_task with review, done or blocked and a one-line note.")
         return th
@@ -348,6 +380,8 @@ class Hub:
         return next((a.model.name for a in self.agents(thread)), '')
 
     def set_model(self, thread, name):
+        from ramabana.core import is_local
+        if name and self.cloud(thread) == 'local' and not is_local(name): raise ValueError(f'{name} runs in the cloud; this person may use local models only')
         self.store.set_thread(thread, model=name)
         for a in self.agents(thread): a.set_model(name)
 

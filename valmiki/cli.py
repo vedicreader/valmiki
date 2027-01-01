@@ -1,4 +1,4 @@
-"`valmiki serve | pair | bot`."
+"`valmiki serve | pair | people | bot`."
 import argparse, os, socket, sys
 from pathlib import Path
 
@@ -39,10 +39,39 @@ def serve(a):
     if urls and not a.no_qr: show_qr(urls[0])
     uvicorn.run(app, host=a.host, port=a.port, log_level='warning')
 
+def family(a):
+    "The store over `--home`, with the owner's token in it."
+    from .app import token_for
+    from .store import Store
+    st = Store(home_dir(a.home))
+    st.ensure_owner(token_for(home_dir(a.home)))
+    return st
+
+def person_token(st, a):
+    "A token for a new person, or a new one for a person who is here when `--reset`."
+    p = st.by_name(a.person)
+    if p and not a.reset: sys.exit(f"{p['name']} is already here. Make a new link with: valmiki pair --reset --person '{p['name']}'")
+    if a.reset and not p: sys.exit(f'nobody here is named {a.person}')
+    if p: return st.reset_token(p['id'])
+    try: return st.add_person(a.person, a.role, a.cloud)[1]
+    except ValueError as e: sys.exit(str(e))
+
 def pair(a):
     from .app import token_for
-    if a.reset: (home_dir(a.home)/'token').unlink(missing_ok=True); print('token reset; restart serve and pair again with:')
-    for u in pair_urls(token_for(home_dir(a.home)), a.host, a.port): print(u)
+    st, home = family(a), home_dir(a.home)
+    if a.person and (st.by_name(a.person) or {}).get('role') == 'owner': a.person = None
+    if a.person: token = person_token(st, a)
+    elif a.reset:
+        (home/'token').unlink(missing_ok=True)
+        st.ensure_owner(token := token_for(home))
+        print("the owner's token is reset; pair the owner's devices again with:")
+    else: token = token_for(home)
+    urls = pair_urls(token, a.host, a.port)
+    for u in urls: print(u)
+    if urls and (a.person or a.reset): show_qr(urls[0])
+
+def people(a):
+    for p in family(a).people(): print(f"{p['emoji']} {p['name']:<16} {p['role']:<7} {p['cloud']}")
 
 def bot(a):
     from .store import Store
@@ -62,7 +91,12 @@ def main(argv=None):
     s.add_argument('--port', type=int, default=int(os.environ.get('VALMIKI_PORT', 8799)))
     s.add_argument('--no-qr', action='store_true')
     s = sp.add_parser('pair', help='print the pairing links')
-    s.add_argument('--host', default='0.0.0.0'); s.add_argument('--port', type=int, default=8799); s.add_argument('--reset', action='store_true')
+    s.add_argument('--host', default='0.0.0.0'); s.add_argument('--port', type=int, default=8799)
+    s.add_argument('--reset', action='store_true', help="make a new link for the owner, or for --person; their old devices stop working")
+    s.add_argument('--person', metavar='NAME', help='add a family member and print their own pairing link')
+    s.add_argument('--role', default='member', choices=['member', 'kid'], help='a kid uses local models only by default')
+    s.add_argument('--cloud', default=None, choices=['allow', 'mask', 'local'], help='hosted models as is, with personal data masked, or local models only')
+    sp.add_parser('people', help='list the people who can pair')
     s = sp.add_parser('bot', help='list bots, or add one')
     s.add_argument('--add', metavar='NAME'); s.add_argument('--emoji', default='🤖'); s.add_argument('--persona', default='')
     s.add_argument('--starter', action='store_true', help='add the Valmiki assistant if it is missing')
@@ -70,6 +104,6 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     a = p.parse_args(argv)
     if not a.cmd: a = p.parse_args([*argv, 'serve'])
-    {'pair': pair, 'bot': bot, 'serve': serve}[a.cmd](a)
+    {'pair': pair, 'people': people, 'bot': bot, 'serve': serve}[a.cmd](a)
 
 if __name__ == '__main__': main()

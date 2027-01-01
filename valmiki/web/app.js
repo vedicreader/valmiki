@@ -2,7 +2,7 @@
 // Valmiki client: bots and rooms → chats → a live conversation over one SSE stream, with voice.
 const $ = s => document.querySelector(s);
 const h = (tag, { list, ...props } = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); if (list) e.setAttribute('list', list); e.append(...kids.flat().filter(k => k != null)); return e; };
-const S = { bots: [], rooms: [], bot: null, room: null, thread: null, busy: false, speaker: '', draft: { images: [] }, live: {}, tools: {}, asks: {} };
+const S = { me: {}, bots: [], rooms: [], bot: null, room: null, thread: null, busy: false, speaker: '', draft: { images: [] }, live: {}, tools: {}, asks: {} };
 // Inline stroke icons, 24px grid.
 const I = {
   share: '<path d="M12 15V3m-4 4 4-4 4 4M6 10H4v11h16V10h-2"/>',
@@ -85,6 +85,7 @@ function mark() { const k = S.thread && (S.room ? S.thread.id : S.bot?.id); for 
 const ago = t => { const s = Date.now() / 1000 - t; return s < 60 ? 'now' : s < 3600 ? `${s / 60 | 0}m` : s < 86400 ? `${s / 3600 | 0}h` : `${s / 86400 | 0}d`; };
 const SUGGEST = ['What can you help me with?', 'Plan my week', 'Explain something simply', 'Write and run a quick script'];
 const botOf = id => S.bots.find(b => b.id === id);
+const isOwner = () => S.me.role === 'owner';
 const hue = id => [...(id || '')].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 7);
 const av = (b, busy, cls = '') => h('span', { className: `av ${cls}${busy ? ' busy' : ''}`, textContent: b?.emoji || '🤖', style: `--h:${hue(b?.id)}` });
 
@@ -97,7 +98,7 @@ async function loadHome() {
     h('span', { className: 'li-meta' }, r.busy ? h('i', { className: 'pulse' }) : null, ago(r.at)), gear('Room settings', () => roomSheet(r)));
   const botLi0 = b => h('li', { onclick: () => openBot(b.id), tabIndex: 0, onkeydown: enter }, av(b, b.busy),
     h('div', { className: 'li-body' }, h('b', { textContent: b.name }), h('small', { textContent: firstLine(b.persona) || 'No instructions yet' })),
-    h('span', { className: 'li-meta' }, b.threads ? `${b.threads} chat${b.threads > 1 ? 's' : ''}` : ''), gear('Bot settings', () => botSheet(b)));
+    h('span', { className: 'li-meta' }, b.threads ? `${b.threads} chat${b.threads > 1 ? 's' : ''}` : ''), isOwner() ? gear('Bot settings', () => botSheet(b)) : null);
   const key = (li, k) => (li.dataset.k = k, li), botLi = b => key(botLi0(b), b.id);
   $('#bots').replaceChildren(...[
     S.rooms.length ? h('li', { className: 'sect', textContent: 'Rooms' }) : null, ...S.rooms.map(r => key(roomLi(r), r.id)),
@@ -128,7 +129,7 @@ async function openThread(id, message) {
   $('#chat-av').replaceChildren(...(S.room ? [h('span', { className: 'av-stack' }, S.room.slice(0, 3).map(b => av(b, false, 'mini')))] : [av(S.bot)]));
   $('#chat-name').textContent = S.room ? t.title : S.bot.name;
   sub(); mark();
-  $('#threads-btn').hidden = !!S.room; $('#bot-btn').title = $('#bot-btn').ariaLabel = S.room ? 'Room settings' : 'Bot settings';
+  $('#threads-btn').hidden = !!S.room; $('#bot-btn').hidden = !S.room && !isOwner(); $('#bot-btn').title = $('#bot-btn').ariaLabel = S.room ? 'Room settings' : 'Bot settings';
   $('#chips').replaceChildren(...(S.room || []).map(b => h('button', { type: 'button', className: 'chip', style: `--h:${hue(b.id)}`, textContent: `${b.emoji} ${b.name}`, onclick: () => mention(b) })));
   $('#chips').hidden = !S.room;
   const first = older || t;
@@ -970,8 +971,32 @@ function palette(id) {
   store.set('vk.palette', id);
 }
 
+// ---------- people: the owner gives each person a pairing link of their own ----------
+const ROLES = [['member', 'Member'], ['kid', 'Kid']], CLOUDS = [['allow', 'Cloud'], ['mask', 'Cloud, masked'], ['local', 'Local only']];
+function linkSheet(p) {
+  sheet(h('h2', { textContent: `Pairing link for ${p.name}` }),
+    p.qr ? h('img', { src: p.qr, alt: `Pairing QR code for ${p.name}`, className: 'qr' }) : null,
+    h('p', { className: 'hint', textContent: `Open this link on ${p.name}’s device, or scan the code. Anyone with the link can sign in as ${p.name}. Make a new link to stop the old one.` }),
+    h('input', { readOnly: true, value: p.link, onclick: e => e.target.select() }),
+    acts(btn('Copy link', () => copyPrivate(p.link, 'Link')), btn('Done', settingsSheet, 'primary')));
+}
+async function peopleSec() {
+  const ps = await api('/people').catch(() => []);
+  const patch = (p, body) => api(`/people/${p.id}`, { method: 'PATCH', body }).catch(e => alert(e.message));
+  const row = p => h('div', { className: 'person' },
+    h('div', { className: 'line' }, h('span', { className: 'av', textContent: p.emoji }), h('div', { className: 'grow' }, h('b', { textContent: p.name }), h('small', { className: 'hint', textContent: p.role === 'owner' ? 'Owner · manages bots and people' : p.role === 'kid' ? 'Kid · cannot share pages' : 'Member' })),
+      p.role === 'owner' ? null : btn('New link', async () => { try { linkSheet(await post(`/people/${p.id}/token`)); } catch (e) { alert(e.message); } }, 'sbtn'),
+      p.role === 'owner' ? null : btn('Remove…', async () => { if (confirm(`Remove ${p.name}? Their chats and tasks are deleted.`)) { await api(`/people/${p.id}`, { method: 'DELETE' }).catch(e => alert(e.message)); settingsSheet(); } }, 'sbtn bad')),
+    p.role === 'owner' ? null : seg('Role', ROLES, p.role, v => patch(p, { role: v })),
+    seg('Models', CLOUDS, p.cloud, v => patch(p, { cloud: v })));
+  const name = h('input', { placeholder: 'Name', ariaLabel: 'Name' }), role = h('select', { ariaLabel: 'Role' }, ROLES.map(([v, t]) => h('option', { value: v, textContent: t })));
+  const add = async () => { try { linkSheet(await post('/people', { name: name.value.trim(), role: role.value })); } catch (e) { alert(e.message); } };
+  return sec('People', ...ps.map(row), h('div', { className: 'line' }, name, role, btn('Add', add, 'sbtn')),
+    h('small', { className: 'hint', textContent: 'Each person has their own link and sees only their own chats. Cloud masked hides personal data from hosted models. Local only keeps every turn on this machine. A kid starts on local only. Bot memory is shared by everyone who uses that bot.' }));
+}
+
 async function settingsSheet() {
-  const [ps, tg] = await Promise.all([pushState().catch(() => 'unsupported'), api('/telegram').catch(() => ({}))]);
+  const [ps, tg, people] = await Promise.all([pushState().catch(() => 'unsupported'), api('/telegram').catch(() => ({})), isOwner() ? peopleSec() : null]);
   const why = { unsupported: 'Needs HTTPS and an installed app (on iOS, Add to Home Screen first).', 'off-server': 'Install valmiki[push] on the server.' }[ps];
   const swatches = Object.entries(palettes).map(([id, [name, light, dark]]) => {
     const col = (s, i, leela) => s ? s.split(' ')[i] : leela;
@@ -988,7 +1013,8 @@ async function settingsSheet() {
       Voice.server ? `Voices from ${Voice.server} on the server.` : 'Voices from this device.')),
     sec('Notifications', ps === 'on' || ps === 'off' ? toggle('Notify this device', ps === 'on', async v => { try { await setPush(v); } catch (e) { alert(e.message); settingsSheet(); } }, 'When a bot asks for approval or finishes while the app is closed.')
       : h('div', { className: 'muted', textContent: why })),
-    tg.on ? sec('Telegram', h('div', { className: 'line' }, h('div', { className: 'grow' }, h('b', { textContent: tg.linked ? 'Linked' : 'Not linked' }),
+    people,
+    tg.on && isOwner() ? sec('Telegram', h('div', { className: 'line' }, h('div', { className: 'grow' }, h('b', { textContent: tg.linked ? 'Linked' : 'Not linked' }),
       h('small', { className: 'hint', textContent: tg.linked ? 'This Valmiki is linked to your Telegram.' : 'Linking gives you a code to send to your Valmiki bot in Telegram.' })),
       tg.linked ? btn('Unlink', async () => { await api('/telegram/link', { method: 'DELETE' }); settingsSheet(); }, 'sbtn') : btn('Link Telegram', async () => { const { code } = await post('/telegram/link'); alert(`Send ${code} to your valmiki bot in Telegram within 10 minutes.`); }, 'sbtn'))) : null,
     sec('Danger zone', h('div', { className: 'danger-zone' }, h('div', { className: 'grow' }, h('b', { textContent: 'Unpair this device' }),
@@ -1009,7 +1035,8 @@ async function boot() {
   palette(store.get('vk.palette', 'leela'));
   const hash = new URLSearchParams(location.hash.slice(1));
   if (hash.get('t')) { await pair(hash.get('t')); history.replaceState(null, '', location.pathname); }
-  try { await loadHome(); } catch { return; }
+  try { S.me = await api('/me'); await loadHome(); } catch { return; }
+  $('#me').textContent = `${S.me.emoji} ${S.me.name}`; $('#me').title = `Signed in as ${S.me.name}`;
   connect();
   api('/voice').then(v => { voiceInfo = v; Voice.server = v.tts; Voice.stt = v.stt; $('#mic').hidden = !Voice.canListen(); $('#call-btn').hidden = !Voice.canListen(); }).catch(() => {});
   const t = new URLSearchParams(location.hash.slice(1)).get('thread');
@@ -1023,7 +1050,7 @@ $('#threads-btn').onclick = chatSheet;
 $('#bot-btn').onclick = () => S.room ? roomSheet(S.thread) : botSheet(S.bot);
 $('#call-btn').onclick = () => Call.on ? Call.end() : Call.start();
 $('#hangup').onclick = Call.end;
-$('#add-bot').onclick = newSheet;
+$('#add-bot').onclick = () => isOwner() ? newSheet() : roomSheet();
 $('#sched-all').onclick = () => schedSheet();
 $('#settings').onclick = settingsSheet;
 $('#tasks-btn').onclick = tasksSheet;
