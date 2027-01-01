@@ -1,8 +1,8 @@
-"SQLite store for bots, threads, messages, schedules, runs, tasks, secrets and settings."
+"SQLite store for people, bots, threads, messages, schedules, runs, tasks, secrets and settings."
 import hashlib, json, re, secrets, sqlite3, threading, time, uuid
 from pathlib import Path
 
-__all__ = ['Store', 'uid', 'parse_every', 'next_at']
+__all__ = ['Store', 'uid', 'parse_every', 'next_at', 'digest', 'ROLES', 'CLOUD']
 
 RUNS = '''create table if not exists runs(id integer primary key autoincrement, schedule text, how text, at real,
   bot text, thread text, prompt text, message integer, status text default 'unknown', outcome text default '', finished real)'''
@@ -18,6 +18,7 @@ create table if not exists secrets(bot text, name text, origin text, value blob,
 create table if not exists integrations(bot text, name text, url text, actions text, value blob, primary key(bot, name));
 create table if not exists page_shares(bot text, page text, id text unique, expires real, html text, primary key(bot, page));
 create table if not exists prefs(k text primary key, v text);
+create table if not exists people(id text primary key, name text unique collate nocase, emoji text, role text, cloud text, token text unique, at real);
 create index if not exists msgs_thread on msgs(thread, id);
 '''
 BOT_COLS = ('name', 'emoji', 'persona', 'model', 'root', 'approve', 'web', 'max_cost', 'voice', 'mcp')
@@ -25,10 +26,13 @@ BOT_COLS = ('name', 'emoji', 'persona', 'model', 'root', 'approve', 'web', 'max_
 ADDED = (('bots', 'voice', "text default ''"), ('threads', 'members', "text default ''"), ('bots', 'mcp', "text default ''"),
          ('bots', 'computer', "text not null default 'off'"),
          ('schedules', 'hook', "text default ''"), ('schedules', 'watch', "text default ''"), ('schedules', 'seen', "text default ''"),
-         ('schedules', 'email_digest', 'blob'), ('threads', 'untrusted', 'int default 0'))
+         ('schedules', 'email_digest', 'blob'), ('threads', 'untrusted', 'int default 0'),
+         ('threads', 'person', "text default ''"), ('tasks', 'person', "text default ''"), ('subs', 'person', "text default ''"))
 ROOM = ''   #: the `bot` of a room thread; its bots are in `members`
 STATUS = ('todo', 'doing', 'review', 'blocked', 'done')   #: a task's states, in board order
 HOOK, NEVER = 'hook', float(2**53)   #: the `every` of a schedule that only a webhook starts, and its next run
+ROLES = ('owner', 'member', 'kid')   #: the owner manages bots and people; a kid cannot share pages
+CLOUD = ('allow', 'mask', 'local')   #: hosted models as is, hosted models with personal data masked, or local models only
 
 def uid(pre=''): return pre + uuid.uuid4().hex[:10]
 
@@ -85,6 +89,7 @@ def md_row(m, bot='Bot'):
     return f"> ⚠ {m['text']}"
 
 def _row(c, r): return {k[0]: v for k, v in zip(c.description, r)}
+def digest(token): return hashlib.sha256(str(token).encode()).hexdigest()
 
 class Store:
     "Thread-safe SQLite store under `home`."
@@ -163,17 +168,19 @@ class Store:
     def shared_page(self, id): return self.one('select html from page_shares where id=? and expires>?', id, time.time())
 
     # threads
-    def threads(self, bot): return self.q('select * from threads where bot=? order by at desc', bot)
+    def threads(self, bot, person=None): return self.q('select * from threads where bot=? and (? is null or person=?) order by at desc', bot, person, person)
     def thread(self, id): return self.one('select * from threads where id=?', id)
+    def person_of(self, thread): return (self.thread(thread) or {}).get('person') or (self.owner() or {}).get('id', '')
 
-    def add_thread(self, bot, title='New chat', members=()):
-        id = uid('vk_')
-        self.q('insert into threads(id,bot,title,model,at,members) values(?,?,?,?,?,?)', id, bot, title, '', time.time(), json.dumps(list(members)) if members else '')
+    def add_thread(self, bot, title='New chat', members=(), person=None):
+        "A new chat of `person`, the owner by default."
+        id, person = uid('vk_'), person or (self.owner() or {}).get('id', '')
+        self.q('insert into threads(id,bot,title,model,at,members,person) values(?,?,?,?,?,?,?)', id, bot, title, '', time.time(), json.dumps(list(members)) if members else '', person)
         return self.thread(id)
 
     # rooms: threads with several bots
-    def rooms(self): return self.q('select * from threads where bot=? order by at desc', ROOM)
-    def add_room(self, title, members): return self.add_thread(ROOM, title, members)
+    def rooms(self, person=None): return self.q('select * from threads where bot=? and (? is null or person=?) order by at desc', ROOM, person, person)
+    def add_room(self, title, members, person=None): return self.add_thread(ROOM, title, members, person)
     def members(self, thread):
         "The bot ids of a room, in order; the first leads. Empty for a one-bot chat."
         t = self.thread(thread)
@@ -228,16 +235,17 @@ class Store:
         return rows[last + 1:]
 
     # web push subscriptions
-    def subs(self): return [json.loads(r['data']) for r in self.q('select data from subs')]
-    def add_sub(self, sub): self.q('insert or replace into subs values(?,?,?)', sub['endpoint'], json.dumps(sub), time.time())
-    def del_sub(self, endpoint): self.q('delete from subs where endpoint=?', endpoint)
+    def subs(self, person=None): return [json.loads(r['data']) for r in self.q('select data from subs where ? is null or person=?', person, person)]
+    def add_sub(self, sub, person=''): self.q('insert or replace into subs(endpoint,data,at,person) values(?,?,?,?)', sub['endpoint'], json.dumps(sub), time.time(), person)
+    def del_sub(self, endpoint, person=None): self.q('delete from subs where endpoint=? and (? is null or person=?)', endpoint, person, person)
 
     # schedules
     SCHED = '''select id,bot,thread,prompt,every,next,on_,at,hook,watch,seen,
                (select count(*) from runs where schedule=s.id) runs, (select max(at) from runs where schedule=s.id) last from schedules s'''
 
-    def schedules(self, bot=None):
-        return self.q(f'{self.SCHED} where bot=? order by at', bot) if bot else self.q(f'{self.SCHED} order by at')
+    def schedules(self, bot=None, person=None):
+        "Schedules, of `bot` and in the chats of `person` when given."
+        return self.q(f'{self.SCHED} where (? is null or bot=?) and (? is null or thread in (select id from threads where person=?)) order by at', bot, bot, person, person)
 
     def add_schedule(self, bot, thread, prompt, every, watch=''):
         "Schedule `prompt` in `thread`. An email schedule returns its provider secret once."
@@ -260,9 +268,9 @@ class Store:
     def finish_run(self, id, status, outcome, message=None):
         self.q("update runs set status=?,outcome=?,message=?,finished=? where id=? and status='running'", status, outcome[:500], message, time.time(), id)
 
-    def runs(self, id=None, n=20, bot=None):
-        rows = self.q('''select * from runs where (? is null or schedule=?) and (? is null or bot=?) order by id desc limit ?''',
-                      id, id, bot, bot, n)
+    def runs(self, id=None, n=20, bot=None, person=None):
+        rows = self.q('''select * from runs where (? is null or schedule=?) and (? is null or bot=?)
+                         and (? is null or thread in (select id from threads where person=?)) order by id desc limit ?''', id, id, bot, bot, person, person, n)
         for r in rows:
             th, mid = r['thread'], r['message']
             r['thread_url'] = f'/#thread={th}' if th else None
@@ -285,12 +293,12 @@ class Store:
         self.q('delete from runs where schedule=?', id); self.q('delete from schedules where id=?', id)
 
     # tasks: a board you and the bots share
-    def tasks(self): return self.q('select * from tasks order by at desc')
+    def tasks(self, person=None): return self.q('select * from tasks where ? is null or person=? order by at desc', person, person)
     def task(self, id): return self.one('select * from tasks where id=?', id)
 
-    def add_task(self, title, body='', bot='', thread=''):
-        id = uid('t_')
-        self.q('insert into tasks values(?,?,?,?,?,?,?,?)', id, title, body, bot, 'todo', thread, '', time.time())
+    def add_task(self, title, body='', bot='', thread='', person=None):
+        id, person = uid('t_'), person or (self.owner() or {}).get('id', '')
+        self.q('insert into tasks(id,title,body,bot,status,thread,note,at,person) values(?,?,?,?,?,?,?,?,?)', id, title, body, bot, 'todo', thread, '', time.time(), person)
         return self.task(id)
 
     def set_task(self, id, **kw):
@@ -304,3 +312,44 @@ class Store:
     # settings
     def pref(self, k, d=''): return (self.one('select v from prefs where k=?', k) or {}).get('v', d)
     def set_pref(self, k, v): self.q('insert or replace into prefs values(?,?)', k, v)
+
+    # people: one pairing token each, kept as a sha256 digest
+    def people(self): return self.q("select id,name,emoji,role,cloud,at from people order by role!='owner', at")
+    def person(self, id): return self.one('select id,name,emoji,role,cloud,at from people where id=?', id)
+    def owner(self): return self.one("select id,name,emoji,role,cloud,at from people where role='owner'")
+    def by_name(self, name): return self.one('select id,name,emoji,role,cloud,at from people where name=?', str(name).strip())
+    def by_token(self, token): return self.one('select id,name,emoji,role,cloud,at from people where token=?', digest(token)) if token else None
+
+    def add_person(self, name, role='member', cloud=None, emoji='🙂', token=None):
+        "Add a person; a kid uses local models unless told otherwise. Returns `(person, token)`."
+        name, cloud = str(name).strip(), cloud or ('local' if role == 'kid' else 'allow')
+        if not name: raise ValueError('a person needs a name')
+        if role not in ROLES or cloud not in CLOUD: raise ValueError(f"role must be one of {', '.join(ROLES)} and cloud one of {', '.join(CLOUD)}")
+        if self.by_name(name): raise ValueError(f'{name} is already here')
+        id, token = uid('p_'), token or secrets.token_urlsafe(24)
+        self.q('insert into people values(?,?,?,?,?,?,?)', id, name, emoji or '🙂', role, cloud, digest(token), time.time())
+        return self.person(id), token
+
+    def set_person(self, id, **kw):
+        kw = {k: str(v).strip() for k, v in kw.items() if k in ('name', 'emoji', 'role', 'cloud')}
+        if kw.get('name') == '': raise ValueError('a person needs a name')
+        if kw.get('role', 'member') not in ROLES or kw.get('cloud', 'allow') not in CLOUD: raise ValueError('unknown role or cloud policy')
+        if kw: self.q(f"update people set {', '.join(f'{k}=?' for k in kw)} where id=?", *kw.values(), id)
+        return self.person(id)
+
+    def reset_token(self, id, token=None):
+        "A new pairing token for one person; their old links and devices stop working."
+        token = token or secrets.token_urlsafe(24)
+        self.q('update people set token=? where id=?', digest(token), id)
+        return token
+
+    def del_person(self, id):
+        for t in self.q('select id from threads where person=?', id): self.del_thread(t['id'])
+        for k in ('tasks', 'subs', 'people'): self.q(f"delete from {k} where {'id' if k == 'people' else 'person'}=?", id)
+
+    def ensure_owner(self, token):
+        "Make `token` the owner's, adding the owner on first run; rows from before people belong to the owner."
+        o = self.owner() or self.add_person('Owner', 'owner', 'allow', '🏠', token)[0]
+        self.reset_token(o['id'], token)
+        for t in ('threads', 'tasks', 'subs'): self.q(f"update {t} set person=? where person=''", o['id'])
+        return o

@@ -60,8 +60,9 @@ def judge(agent):
     return policy
 
 def extra_tools(store, hub, agent, bot, thread, f):
-    "The bot's page, task, secret and MCP tools in `thread`; `f` encrypts secrets."
+    "The bot's page, task, secret and MCP tools in `thread`; `f` encrypts secrets. Tasks are the chat's person's; keys and connected apps are only for the owner's chats."
     b, gate = bot['id'], lambda name, args: bool(agent.approvals.request(name, args, force=True))
+    person = store.person_of(thread)
 
     if bot.get('computer', 'off') != 'off': return hub.computers.tools(b, gate)
 
@@ -78,9 +79,9 @@ def extra_tools(store, hub, agent, bot, thread, f):
                  body: str = '', # the details someone needs to do it
                  owner: str = '', # a bot id to start on it now; empty leaves it to the user
                  ) -> str:
-        "Put a task on the shared board. Returns its id."
+        "Put a task on the board of the person in this chat. Returns its id."
         if owner and not store.bot(owner): return f'no bot {owner!r}'
-        t = store.add_task(title, body, owner)
+        t = store.add_task(title, body, owner, person=person)
         if owner: hub.assign(t['id'])
         hub.pub('', type='TASKS')
         return t['id']
@@ -90,15 +91,15 @@ def extra_tools(store, hub, agent, bot, thread, f):
                     note: str = '', # one line on what changed
                     ) -> str:
         "Move a task on the board and say why."
-        if not store.task(id): return f'no task {id}'
+        if (store.task(id) or {}).get('person') != person: return f'no task {id}'
         try: store.set_task(id, status=status, note=note)
         except ValueError as e: return str(e)
         hub.pub('', type='TASKS')
         return f'{id} is {status}'
 
     def list_tasks() -> str:
-        "Every task on the board: id, status, owner, title, last note."
-        return '\n'.join(f"{t['id']} · {t['status']} · {t['bot'] or 'user'} · {t['title']}{' · ' + t['note'] if t['note'] else ''}" for t in store.tasks()) or 'none'
+        "Every task on this person's board: id, status, owner, title, last note."
+        return '\n'.join(f"{t['id']} · {t['status']} · {t['bot'] or 'user'} · {t['title']}{' · ' + t['note'] if t['note'] else ''}" for t in store.tasks(person)) or 'none'
 
     def request_secret(name: str, # an identifier such as GITHUB_TOKEN
                        origin: str, # the https origin it may be sent to, such as https://api.github.com
@@ -120,6 +121,7 @@ def extra_tools(store, hub, agent, bot, thread, f):
         if method.upper() != 'GET' and not gate('call_api', {'secret': secret, 'url': url, 'method': method, 'body': body[:2000]}): return 'refused'
         return vault.call(store, f, b, secret, url, method, body)
 
+    if (store.person(person) or {}).get('role') != 'owner': return [save_page, add_task, update_task, list_tasks]
     tools = [save_page, add_task, update_task, list_tasks, request_secret, call_api, *integrations.tools(store, f, b, gate)]
     if not (cfgs := mcpx.servers(bot)): return tools
 

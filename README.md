@@ -70,7 +70,10 @@ A bot with no model runs Claude Opus 5.6 (`claude/claude-opus-5-6`) through Clau
 | command | does |
 |---|---|
 | `valmiki serve [--host H] [--port 8799]` | run the server |
-| `valmiki pair [--reset]` | print the pairing links, or make a new token |
+| `valmiki pair [--reset]` | print the owner's pairing links, or make a new owner token |
+| `valmiki pair --person NAME [--role member\|kid] [--cloud allow\|mask\|local]` | add a person and print their own pairing link |
+| `valmiki pair --reset --person NAME` | make a new link for one person; their old devices stop working |
+| `valmiki people` | list the people who can pair |
 | `valmiki bot` | list bots |
 | `valmiki bot --starter` | add the Valmiki assistant when no bot has that name |
 | `valmiki bot --add NAME --model sonnet --root ~/code/app --approve edits` | add a bot |
@@ -122,6 +125,21 @@ npm run add:android    # or add:ios on a Mac
 npx cap open android   # build and run from Android Studio or Xcode
 ```
 
+## Family
+
+One server can serve a whole family. Each person has a pairing link of their own.
+
+- The first pairing token belongs to the owner. An install from before people keeps working: its chats and tasks become the owner's.
+- The owner adds a person in Settings, People, or with `valmiki pair --person NAME`. This shows a link and a QR code. Open it on that person's device.
+- Each person sees only their own chats, rooms, tasks and routines. The owner does not see the chats of other people.
+- The owner manages the bots, secrets, connected apps, tool servers, computers and the Telegram link. Members and kids use the bots.
+- Only the owner's chats get keys, connected apps and tool servers. This keeps the owner's accounts out of other people's chats.
+- A member or the owner can share a page. A kid cannot.
+- Each person has a cloud policy. `allow` uses hosted models as is. `mask` removes personal data from what a hosted model gets. `local` runs every turn on a local model, and refuses a hosted one. A kid starts on `local`.
+- A new link for one person signs out only that person. Remove a person to delete their chats and tasks.
+- A bot's memory is shared by all people who use that bot. Do not tell a shared bot things that other people must not know. Memory per person can come later.
+- Web Push goes to the devices of the person who owns the chat. An ntfy topic gets only the owner's chats.
+
 ## Bots and safety
 
 - A bot writes only inside its folder. Reads stay there too.
@@ -129,7 +147,7 @@ npx cap open android   # build and run from Android Studio or Xcode
 - A webhook URL holds its schedule's own key; anyone with it can start that schedule, so keep it private. Delete the schedule to revoke it.
 - Python in the server process is off for bots. Shell commands go through the approval gate.
 - Secrets are masked in tool output before the model or the page sees them.
-- The pairing token is in `~/.valmiki/token` (mode 600). `valmiki pair --reset` revokes every paired device.
+- The owner's pairing token is in `~/.valmiki/token` (mode 600). The server keeps only a SHA-256 digest of each token. `valmiki pair --reset` revokes the owner's devices.
 
 ## How it works
 
@@ -155,11 +173,13 @@ Each bot's ramabana config lives in `~/.valmiki/bots/<bot>/cfg`: history, saved 
 
 ## API
 
-All routes but the page and `/api/pair` need the token: the cookie, `Authorization: Bearer`, or `?t=`.
+All routes but the page and `/api/pair` need a person's token: the cookie, `Authorization: Bearer`, or `?t=`.
 
 | route | does |
 |---|---|
 | `POST /api/pair {token}` | set the device cookie |
+| `GET /api/me` | who is signed in: name, emoji, role and cloud policy |
+| `GET/POST /api/people {name, role}`, `PATCH/DELETE /api/people/{id}`, `POST /api/people/{id}/token` | the owner manages people; a new person or token comes with its pairing link |
 | `GET/POST /api/bots`, `PATCH/DELETE /api/bots/{bot}` | bots |
 | `GET/POST /api/bots/{bot}/threads` | chats of a bot |
 | `GET/POST /api/rooms {title, members}` | rooms; `PATCH /api/threads/{id} {members}` edits one |
@@ -180,7 +200,7 @@ All routes but the page and `/api/pair` need the token: the cookie, `Authorizati
 uv run pytest
 ```
 
-The tests run on ramabana's scripted backend: pairing, a turn with an approval, a bot scheduling its own work, a schedule firing, a room handoff from bot to bot, @mention parsing, a message sent while a turn starts, paused schedules, paging and export, and bad input getting a 4xx. The Web Push test sends to a local endpoint, so it exercises pywebpush's real signing and encryption.
+The tests run on ramabana's scripted backend: pairing, a turn with an approval, a bot scheduling its own work, a schedule firing, a room handoff from bot to bot, @mention parsing, a message sent while a turn starts, paused schedules, paging and export, bad input getting a 4xx, and family profiles: private chats, owner-only routes, token resets and cloud policies. The Web Push test sends to a local endpoint, so it exercises pywebpush's real signing and encryption.
 
 ## Not yet
 
