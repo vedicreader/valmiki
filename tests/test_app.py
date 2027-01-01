@@ -160,7 +160,7 @@ def test_a_bot_cancels_only_its_own_schedules(tmp_path):
     st = Store(tmp_path)
     a, b = st.add_bot('A'), st.add_bot('B')
     sa, sb = (st.add_schedule(x['id'], st.add_thread(x['id'])['id'], 'p', '1h') for x in (a, b))
-    _, ls, cancel = bot_tools(st, None, a, '')
+    _, ls, cancel, _ = bot_tools(st, None, a, '')
     assert 'no schedule' in cancel(sb['id']) and st.schedule(sb['id'])
     assert cancel(sa['id']) == 'cancelled' and st.schedule(sa['id']) is None
     assert ls() == 'none'

@@ -32,6 +32,7 @@ Run the server at home or on a VM. Reach it from your phone over a VPN.
   - 🎙 dictates into the composer. It uses the browser's speech recognition, or server transcription where the browser has none (iOS home-screen apps).
 - Model switch per chat, from the models ramabana can reach on the server.
 - Schedules: `15m`, `2h`, `1d`, `daily@07:30`, `mon@09:00`, `mon,wed,fri@18:00`, or `once@2026-12-10 18:00`, in the server's local time. A `once@` schedule runs one time and is then removed. You add them, or a bot adds them with its `schedule_task` tool. Pause and resume them from the schedules sheet; a bot can list and cancel only its own.
+- Reminders: a bot sets one with its `remind(when, text)` tool. At that time, valmiki posts the text in the chat as a 🔔 message and sends a notification (Web Push, ntfy, and Telegram when that chat is linked). No model runs, so a reminder is local and instant. `when` takes the schedule forms above, and `in 20m`, `in 2h` or `in 1d` for one time from now. A bad or past time returns the accepted forms and the server time. Reminders show with a bell in the schedules sheet. You can pause, resume and delete them there, and a bot lists and cancels them like its schedules.
 - Schedules also start from outside. Each one has a webhook (⚓ copies its URL), and `hook` makes one that only its webhook runs. Give a schedule a page to watch, and it runs only when that page changed. The schedules screen shows each one's runs.
 - Pages: a bot saves a live page, such as a dashboard or a report, with `save_page`, and a schedule can keep it fresh. It opens from the chat at `/p/<bot>/<page>`, sandboxed so its scripts can never act as your device.
 - Memory: Bot settings → Memory shows what a bot remembers, one fact per line, to edit, delete or download.
@@ -138,7 +139,7 @@ phone (PWA / Capacitor) ──HTTP + one SSE stream──▶ valmiki (Starlette)
                                                      ├─ Store: sqlite — bots, threads, messages, schedules
                                                      ├─ Hub: one ramabana Agent per live chat
                                                      │    └─ agent.events() → AG-UI events → Bus → every page
-                                                     └─ Scheduler: due schedules → new turns
+                                                     └─ Scheduler: due schedules → new turns; due reminders → a posted message and a notification
 ```
 
 - `valmiki/store.py`: SQLite tables (bots, chats and rooms, messages, schedules, push subscriptions) and schedule specs.
@@ -180,7 +181,7 @@ All routes but the page and `/api/pair` need the token: the cookie, `Authorizati
 uv run pytest
 ```
 
-The tests run on ramabana's scripted backend: pairing, a turn with an approval, a bot scheduling its own work, a schedule firing, a room handoff from bot to bot, @mention parsing, a message sent while a turn starts, paused schedules, paging and export, and bad input getting a 4xx. The Web Push test sends to a local endpoint, so it exercises pywebpush's real signing and encryption.
+The tests run on ramabana's scripted backend: pairing, a turn with an approval, a bot scheduling its own work, a schedule firing, a reminder firing with no model turn, a room handoff from bot to bot, @mention parsing, a message sent while a turn starts, paused schedules, paging and export, and bad input getting a 4xx. The Web Push test sends to a local endpoint, so it exercises pywebpush's real signing and encryption.
 
 ## Not yet
 

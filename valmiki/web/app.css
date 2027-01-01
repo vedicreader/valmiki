@@ -193,6 +193,10 @@ svg.i { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor;
 .msg.bot.in-room { padding-left: 40px; }
 .msg-av.av { position: absolute; left: 0; top: 4px; width: 28px; height: 28px; font-size: .95rem; }
 .who-tag { font-size: var(--t-sm); font-weight: 650; margin-bottom: 2px; letter-spacing: .005em; color: light-dark(hsl(var(--h) 60% 30%), hsl(var(--h) 70% 72%)); }
+.msg.remind { align-self: flex-start; display: flex; gap: var(--s2); align-items: flex-start; max-width: min(88%, 600px); padding: 10px var(--s4);
+  border-radius: var(--r-xl) var(--r-xl) var(--r-xl) var(--r-sm); background: var(--accent-soft); margin-top: var(--s4); }
+.msg.remind svg.i, .reminder svg.i { flex: none; width: 18px; height: 18px; margin-top: .2em; color: var(--accent-fg); }
+.reminder { display: flex; gap: var(--s2); }
 .msg.error { align-self: center; background: var(--bad-soft); color: var(--bad); font-size: var(--t-sm); line-height: 1.45; border-radius: var(--r-md); padding: var(--s2) var(--s3); max-width: 92%; }
 .msg p { margin: .6em 0; } .msg p:first-child { margin-top: 0; } .msg p:last-child { margin-bottom: 0; }
 .msg ul, .msg ol { margin: .6em 0; padding-left: 1.4em; } .msg li { margin: .25em 0; padding-left: .15em; }

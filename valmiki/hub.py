@@ -2,15 +2,17 @@
 import asyncio, base64, binascii, re, threading, time
 from collections import OrderedDict
 from .computers import Computers, TOOLS
-from .store import next_at
+from .store import next_at, parse_every
 from .tools import extra_tools, judge, explain_ask
 
-__all__ = ['OPUS', 'turn_model', 'Bus', 'Hub', 'mk_bot_agent', 'bot_tools', 'Persist', 'decode_image', 'mentions', 'room_prompt', 'route_prompt']
+__all__ = ['OPUS', 'turn_model', 'Bus', 'Hub', 'mk_bot_agent', 'bot_tools', 'remind_spec', 'Persist', 'decode_image', 'mentions', 'room_prompt', 'route_prompt']
 
 OPUS = 'claude/claude-opus-5-6'   # Claude Code's model when nothing else names one
 MAX_LIVE = 12   # agents kept warm; the oldest idle one closes beyond this
 MAX_HOPS = 3    # bot-to-bot handoffs one room message may start
 CLIP = 4000
+REMIND_FORMS = ('once@YYYY-MM-DD HH:MM for one time, in 20m, in 2h or in 1d for one time from now, '
+                'daily@HH:MM, weekdays@HH:MM, mon@HH:MM or mon,wed,fri@HH:MM to repeat, or 15m, 2h, 1d to repeat that often')
 
 class Bus:
     "Fan events out from worker threads to every SSE page's asyncio queue."
@@ -49,33 +51,54 @@ def mk_bot_agent(bot, session, cfg):
     except (KeyError, RuntimeError): pass
     return a
 
+def stamp(t): return time.strftime('%a %Y-%m-%d %H:%M', time.localtime(t))
+
+def remind_spec(when, now=None):
+    "`when` as a schedule spec, with `in 20m` made a `once@`; a ValueError that shows the accepted forms and the server time otherwise."
+    now, w = now or time.time(), ' '.join(str(when).lower().split())
+    if m := re.fullmatch(r'in (\d+)\s*([mhd])', w): w = time.strftime('once@%Y-%m-%d %H:%M', time.localtime(now + int(m[1]) * {'m': 60, 'h': 3600, 'd': 86400}[m[2]]))
+    try: p = parse_every(w)
+    except ValueError: p = None
+    why = f'{when!r} is not a reminder time' if p is None else f'{when!r} is in the past' if isinstance(p, float) and p <= now else ''
+    if why: raise ValueError(f'{why}. Use {REMIND_FORMS}. It is now {stamp(now)}, server time.')
+    return w
+
 def bot_tools(store, agent, bot, thread):
-    "Tools that let a bot schedule its own work in this chat."
+    "Tools that let a bot schedule its own work and set reminders in this chat."
     def schedule_task(prompt: str, # the instruction to run each time, written to yourself
                       every: str,  # 15m, 2h, 1d, daily@07:30, weekdays@09:00, weekly (Monday 09:00), mon@09:00, mon,wed,fri@18:00, once@2026-12-10 18:00 for a one-time reminder, or hook to run only from its webhook; the server's local time
                       watch: str = '', # a URL: run only when that page changed since the last check
                       ) -> str:
-        "Run `prompt` in this chat on a schedule, as a new turn each time; a `once@` schedule runs one time and is then removed. Every schedule also gets a webhook. Returns the schedule id."
+        "Run `prompt` in this chat on a schedule, as a new turn each time; a `once@` schedule runs one time and is then removed. Every schedule also gets a webhook. For a plain reminder that needs no work, use remind. Returns the schedule id."
         if every.strip().lower() == 'email': return 'Create email routines through the paired schedules API to collect the provider secret.'
         try: next_at(every, watch=watch)
         except ValueError as e: return str(e)
         if not agent.approvals.request('schedule_task', {'prompt': prompt, 'every': every, 'watch': watch}, force=True): return 'refused'
         return f"scheduled {store.add_schedule(bot['id'], thread, prompt, every, watch)['id']}"
+    def remind(when: str, # in 20m, once@2027-01-05 09:00, daily@07:30, weekdays@09:00, mon@09:00, mon,wed,fri@18:00; 15m, 2h or 1d repeat forever; the server's local time
+               text: str, # what the user reads, such as "Call the bank"
+               ) -> str:
+        "Remind the user: at `when` valmiki posts `text` in this chat and sends a notification, with no model turn. Times are the server's local time, which you may not know: use `in 20m` for a time from now, or pass when='now' to get the date and time without setting anything. Returns the reminder id and when it fires."
+        if str(when).strip().lower() == 'now': return f'It is now {stamp(time.time())}, server time. Nothing was set.'
+        if not (text := ' '.join(str(text).split())[:500]): return 'text is empty: say what to remind the user of'
+        try: s = store.add_schedule(bot['id'], thread, text, remind_spec(when), kind='remind')
+        except ValueError as e: return str(e)
+        return f"reminder {s['id']} fires {stamp(s['next'])} server time{'' if s['every'].startswith('once@') else ', then ' + s['every']}"
     def list_schedules() -> str:
-        "This bot's schedules: id, every, prompt."
+        "This bot's schedules and reminders: id, every, next run, prompt or reminder text."
         return '\n'.join(sched_line(s) for s in store.schedules(bot['id'])) or 'none'
-    def cancel_schedule(id: str, # a schedule id from list_schedules
+    def cancel_schedule(id: str, # a schedule or reminder id from list_schedules
                         ) -> str:
-        "Stop one of this bot's schedules."
+        "Stop one of this bot's schedules or reminders."
         if (store.schedule(id) or {}).get('bot') != bot['id']: return f'no schedule {id} of yours; see list_schedules'
         store.del_schedule(id)
         return 'cancelled'
-    return schedule_task, list_schedules, cancel_schedule
+    return schedule_task, list_schedules, cancel_schedule, remind
 
 def sched_line(s):
-    "A schedule as one line: id, spec, next run or paused, prompt."
+    "A schedule as one line: id, spec, next run or paused, prompt; a reminder's text has a bell."
     when = 'paused' if not s['on_'] else 'on email' if s['every'] == 'email' else 'on its webhook' if s['every'] == 'hook' else time.strftime('%Y-%m-%d %H:%M', time.localtime(s['next']))
-    return f"{s['id']} · {s['every']} · next {when} · {s['prompt']}"
+    return f"{s['id']} · {s['every']} · next {when} · {'🔔 ' if s.get('kind') == 'remind' else ''}{s['prompt']}"
 
 def decode_image(s):
     "Bytes of a data URL or bare base64 string; ValueError when it is neither."
@@ -317,6 +340,14 @@ class Hub:
         self.store.set_task(task, status='doing', thread=th)
         self.send(th, f"📋 Task {task}: {t['title']}\n\n{t['body']}\n\nWork on it. When it is done or stuck, call update_task with review, done or blocked and a one-line note.")
         return th
+
+    def remind(self, thread, bot, text):
+        "Post `text` as `bot`'s reminder in `thread` and notify every channel; no model runs. Returns the message id."
+        mid = self.store.add_msg(thread, 'remind', text, bot=bot)
+        self.pub(thread, type='REMIND', id=mid, bot=bot, text=text)
+        self._tap(thread, f'🔔 {text}')
+        self._tell(thread, f'🔔 {text}', bot)
+        return mid
 
     def _tell(self, thread, text, bot=None):
         th = self.store.thread(thread)
